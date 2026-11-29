@@ -25,6 +25,18 @@ export interface PurchaseList {
   isPrincipal?: boolean;
 }
 
+export interface SelectedSupplierAllocation {
+  supplierId: string;
+  supplierName?: string;
+  price?: number;
+  quantidadeCompra?: number;
+  escolhidoEm?: string;
+  escolhidoPor?: {
+    id: string;
+    nome: string;
+  };
+}
+
 export interface ProductItem {
   id: string;
   listaId: string;
@@ -55,6 +67,7 @@ export interface ProductItem {
     nome: string;
   };
   quantidadePedido?: number;
+  fornecedoresSelecionados?: SelectedSupplierAllocation[];
 }
 
 export interface DisputeManualSelection {
@@ -64,6 +77,7 @@ export interface DisputeManualSelection {
   fornecedorEscolhidoId: string;
   fornecedorEscolhidoNome?: string;
   precoNoMomento?: number;
+  fornecedoresSelecionados?: SelectedSupplierAllocation[];
   escolhidoEm: string;
   escolhidoPor: {
     id: string;

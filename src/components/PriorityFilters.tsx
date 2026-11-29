@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Search, ScanBarcode, CheckSquare, Square, Check, ChevronDown, Users, X } from 'lucide-react';
+import { Search, ScanBarcode, CheckSquare, Square, MinusSquare, Check, ChevronDown, Users, X } from 'lucide-react';
 import { Priority, UserProfile, PurchaseList } from '../types';
 import { getUserColorHex } from '../utils';
 import { ListSelector } from './ListSelector';
@@ -28,8 +28,9 @@ interface PriorityFiltersProps {
   currentUserId: string;
   onScanBarcode?: () => void;
   selectAllActive: boolean;
+  visibleSelectedCount?: number;
+  visibleCount?: number;
   onToggleSelectAll: () => void;
-  onConfirmAllPurchased?: () => void;
 }
 
 export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
@@ -50,11 +51,13 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
   currentUserId,
   onScanBarcode,
   selectAllActive,
+  visibleSelectedCount = 0,
+  visibleCount = 0,
   onToggleSelectAll,
-  onConfirmAllPurchased,
 }) => {
   const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
   const userDropdownRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -95,21 +98,46 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
             <Search className="w-4 h-4" />
           </div>
           <input
+            ref={searchInputRef}
             type="text"
             value={searchTerm}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Pesquisar..."
-            className="w-full pl-8 pr-7 py-2 bg-slate-100 hover:bg-slate-100/90 focus:bg-white text-xs sm:text-sm text-slate-800 placeholder-slate-400 rounded-2xl border border-slate-200/80 focus:border-blue-400 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden font-medium truncate"
+            className={`w-full pl-8 ${
+              searchTerm && onScanBarcode
+                ? 'pr-14'
+                : searchTerm || onScanBarcode
+                ? 'pr-8'
+                : 'pr-3'
+            } py-2 bg-slate-100 hover:bg-slate-100/90 focus:bg-white text-xs sm:text-sm text-slate-800 placeholder-slate-400 rounded-2xl border border-slate-200/80 focus:border-blue-400 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden font-medium truncate`}
           />
-          {onScanBarcode && (
-            <button
-              type="button"
-              onClick={onScanBarcode}
-              className="absolute right-2 text-blue-600 hover:text-blue-800 p-1 rounded-md transition-colors cursor-pointer"
-              title="Leitor de Código de Barras / QR"
-            >
-              <ScanBarcode className="w-4 h-4" />
-            </button>
+          {(searchTerm || onScanBarcode) && (
+            <div className="absolute right-2 flex items-center gap-0.5">
+              {onScanBarcode && (
+                <button
+                  type="button"
+                  onClick={onScanBarcode}
+                  className="text-blue-600 hover:text-blue-800 p-1 rounded-md transition-colors cursor-pointer"
+                  title="Leitor de Código de Barras / QR"
+                >
+                  <ScanBarcode className="w-4 h-4" />
+                </button>
+              )}
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSearchChange('');
+                    searchInputRef.current?.focus();
+                  }}
+                  className="text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 p-1 rounded-full transition-colors cursor-pointer"
+                  title="Limpar pesquisa"
+                  aria-label="Limpar pesquisa"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -177,47 +205,46 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
         </button>
       </div>
 
-      {/* Row 2: Select all checkbox + Confirmation button in front of checkbox + User Dropdown */}
+      {/* Row 2: Select all visible checkbox + User Dropdown + Optional Purchased History */}
       <div className="flex items-center gap-2 w-full min-w-0 relative z-20">
-        <button
-          onClick={onToggleSelectAll}
-          className={`w-8 h-8 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 shadow-2xs ${
-            selectAllActive
-              ? 'bg-emerald-600 border-emerald-600 text-white'
-              : 'border-slate-200 bg-white text-slate-500 hover:text-emerald-600 hover:border-emerald-300'
-          }`}
-          title={selectAllActive ? 'Desmarcar todos' : 'Selecionar todos os itens para compra'}
-        >
-          {selectAllActive ? (
-            <CheckSquare className="w-4 h-4 text-white" />
-          ) : (
-            <Square className="w-4 h-4 text-slate-400" />
-          )}
-        </button>
-
-        {/* Botão de confirmação na frente do checkbox de todos */}
-        {selectAllActive && onConfirmAllPurchased && (
-          <button
-            type="button"
-            onClick={onConfirmAllPurchased}
-            className="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5 shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0 animate-in fade-in slide-in-from-left-2 duration-150"
-            title={
-              selectedPriority !== 'total'
-                ? `Confirmar compra dos itens da prioridade ${selectedPriority.toUpperCase()}`
-                : 'Confirmar compra de todos os itens da lista'
-            }
-          >
-            <Check className="w-3.5 h-3.5 stroke-[3]" />
-            <span>Sim, já foi comprado</span>
-          </button>
-        )}
+        {(() => {
+          const isAllSelected = visibleCount > 0 && visibleSelectedCount === visibleCount;
+          const isPartial = visibleSelectedCount > 0 && visibleSelectedCount < visibleCount;
+          return (
+            <button
+              type="button"
+              onClick={onToggleSelectAll}
+              disabled={visibleCount === 0}
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 shadow-2xs disabled:opacity-40 ${
+                isAllSelected || selectAllActive
+                  ? 'bg-emerald-600 border-emerald-600 text-white'
+                  : isPartial
+                  ? 'bg-blue-50 border-blue-400 text-blue-600'
+                  : 'border-slate-200 bg-white text-slate-500 hover:text-emerald-600 hover:border-emerald-300'
+              }`}
+              title={
+                isAllSelected
+                  ? 'Desmarcar todos os itens visíveis'
+                  : `Selecionar todos os ${visibleCount} itens visíveis`
+              }
+            >
+              {isAllSelected || selectAllActive ? (
+                <CheckSquare className="w-4 h-4 text-white" />
+              ) : isPartial ? (
+                <MinusSquare className="w-4 h-4 text-blue-600" />
+              ) : (
+                <Square className="w-4 h-4 text-slate-400" />
+              )}
+            </button>
+          );
+        })()}
 
         {/* User Dropdown Selector */}
         <div className="relative min-w-0" ref={userDropdownRef}>
           <button
             type="button"
             onClick={() => setIsUserDropdownOpen(!isUserDropdownOpen)}
-            className={`h-8 px-2.5 sm:px-3 rounded-xl border flex items-center gap-2 transition-all cursor-pointer shadow-2xs select-none ${
+            className={`h-9 px-2.5 sm:px-3 rounded-xl border flex items-center gap-2 transition-all cursor-pointer shadow-2xs select-none ${
               selectedUserId !== 'todos'
                 ? 'bg-blue-50 border-blue-300 text-blue-900 hover:bg-blue-100/80'
                 : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'

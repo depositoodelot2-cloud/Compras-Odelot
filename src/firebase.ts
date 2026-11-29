@@ -12,7 +12,8 @@ import {
   enableIndexedDbPersistence,
   getDocFromServer,
   query,
-  where
+  where,
+  writeBatch
 } from 'firebase/firestore';
 import {
   getAuth,
@@ -26,6 +27,13 @@ import {
   onAuthStateChanged,
   User as FirebaseUser
 } from 'firebase/auth';
+import {
+  getStorage,
+  ref,
+  uploadBytes,
+  getDownloadURL,
+  deleteObject
+} from 'firebase/storage';
 
 export { doc, getDoc, collection, setDoc, deleteDoc, onSnapshot, getDocs, query, where };
 import firebaseConfig from '../firebase-applet-config.json';
@@ -125,6 +133,104 @@ export const db = initializeFirestore(
   firestoreDbId
 );
 
+export const storage = getStorage(app);
+
+export function isBase64ImageUrl(url?: string | null): boolean {
+  return typeof url === 'string' && url.trim().toLowerCase().startsWith('data:');
+}
+
+export function isBlobImageUrl(url?: string | null): boolean {
+  return typeof url === 'string' && url.trim().toLowerCase().startsWith('blob:');
+}
+
+export function isFirebaseStorageUrl(url?: string | null): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim().toLowerCase();
+  return (
+    trimmed.includes('firebasestorage.googleapis.com') ||
+    trimmed.includes('storage.googleapis.com') ||
+    trimmed.startsWith('gs://')
+  );
+}
+
+export function extractStoragePathFromUrl(urlOrPath?: string | null): string | null {
+  if (typeof urlOrPath !== 'string') return null;
+  const trimmed = urlOrPath.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('produtos/') || trimmed.startsWith('catalogo/')) {
+    return trimmed;
+  }
+  const objectMatch = trimmed.match(/\/o\/([^?]+)/);
+  if (objectMatch && objectMatch[1]) {
+    try {
+      return decodeURIComponent(objectMatch[1]);
+    } catch {
+      return objectMatch[1];
+    }
+  }
+  if (trimmed.startsWith('gs://')) {
+    const slashIdx = trimmed.indexOf('/', 5);
+    if (slashIdx > 0) return trimmed.slice(slashIdx + 1);
+  }
+  return null;
+}
+
+export function translateStorageError(err: any): string {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+
+  if (code === 'storage/unauthorized' || code === 'permission-denied' || msg.includes('unauthorized') || msg.includes('403')) {
+    return 'Sem permissão para enviar ou acessar fotos no Firebase Storage. Entre com uma conta Firebase autorizada (Google ou E-mail/Senha) e confirme se as regras (storage.rules) estão publicadas.';
+  }
+  if (code === 'storage/unauthenticated') {
+    return 'Sessão Firebase não autenticada. Faça login com Google ou E-mail/Senha para enviar fotos.';
+  }
+  if (code === 'storage/quota-exceeded') {
+    return 'Cota de armazenamento do Firebase Storage excedida.';
+  }
+  if (code === 'storage/canceled') {
+    return 'O envio da foto foi cancelado.';
+  }
+  if (code === 'storage/retry-limit-exceeded' || msg.includes('network')) {
+    return 'Falha de conexão ao enviar a foto para o Storage. Verifique sua internet e tente novamente.';
+  }
+  if (code === 'storage/invalid-checksum') {
+    return 'Erro de integridade durante o envio da foto. Tente novamente.';
+  }
+  return err?.message || 'Erro ao enviar a foto para o Firebase Storage. Tente novamente.';
+}
+
+export async function uploadImageBlobToStorage(storagePath: string, blob: Blob): Promise<string> {
+  if (blob.size > 2 * 1024 * 1024) {
+    throw new Error('A imagem excede o limite máximo de 2 MB permitido pelo Storage.');
+  }
+  try {
+    const storageRef = ref(storage, storagePath);
+    await uploadBytes(storageRef, blob, {
+      contentType: blob.type || 'image/webp',
+      cacheControl: 'public,max-age=31536000',
+    });
+    return await getDownloadURL(storageRef);
+  } catch (err: any) {
+    const friendly = new Error(translateStorageError(err));
+    (friendly as any).code = err?.code;
+    throw friendly;
+  }
+}
+
+export async function deleteImageFromStorage(urlOrPath?: string | null): Promise<void> {
+  const storagePath = extractStoragePathFromUrl(urlOrPath);
+  if (!storagePath) return;
+  try {
+    await deleteObject(ref(storage, storagePath));
+  } catch (err: any) {
+    const code = String(err?.code || '').toLowerCase();
+    if (code !== 'storage/object-not-found') {
+      console.warn(`[Storage] Falha ao remover arquivo antigo (${storagePath}):`, err?.message || err);
+    }
+  }
+}
+
 // Estado de controle de cota do Firestore para proteção temporária em tempo de execução
 let isFirestoreQuotaExhausted = false;
 
@@ -187,17 +293,38 @@ const STORAGE_KEYS = {
   DISPUTE_SELECTIONS: 'app_compras_dispute_selections',
 };
 
-// Helper to strip heavy base64 images from items when saving to limited localStorage (Firestore retains the full image)
-function sanitizeItemForLocalStorage(item: any): any {
+// Espelho em memória para garantir integridade e ordem das listas mesmo se o LocalStorage atingir a cota de 5MB
+const inMemoryCollections: Record<string, any[]> = {};
+
+export function updateMemoryCache<T>(key: string, val: T[]): void {
+  if (Array.isArray(val)) {
+    inMemoryCollections[key] = val;
+  }
+}
+
+// Helper to strip base64/blob URLs so they are NEVER written to localStorage
+function sanitizeItemForLocalStorage(item: any, stripAllPhotos = false): any {
   if (!item || typeof item !== 'object') return item;
-  // If item has a massive base64 fotoUrl (> 50KB), strip or trim it for localStorage cache
-  if (typeof item.fotoUrl === 'string' && item.fotoUrl.length > 50000) {
+  if (
+    typeof item.fotoUrl === 'string' &&
+    (stripAllPhotos || isBase64ImageUrl(item.fotoUrl) || isBlobImageUrl(item.fotoUrl))
+  ) {
     return { ...item, fotoUrl: '' };
   }
   return item;
 }
 
-// Local storage helper with robust QuotaExceededError prevention and graceful recovery
+function sanitizeValueForLocalStorage<T>(val: T, stripAllPhotos = false): T {
+  if (Array.isArray(val)) {
+    return val.map((item) => sanitizeItemForLocalStorage(item, stripAllPhotos)) as unknown as T;
+  }
+  if (val && typeof val === 'object') {
+    return sanitizeItemForLocalStorage(val, stripAllPhotos) as T;
+  }
+  return val;
+}
+
+// Local storage helper with robust QuotaExceededError prevention and never persisting base64
 export function getLocal<T>(key: string, defaultVal: T): T {
   try {
     const val = localStorage.getItem(key);
@@ -208,8 +335,12 @@ export function getLocal<T>(key: string, defaultVal: T): T {
 }
 
 export function setLocal<T>(key: string, val: T): void {
+  if (Array.isArray(val)) {
+    inMemoryCollections[key] = val;
+  }
+  const safeVal = sanitizeValueForLocalStorage(val, false);
   try {
-    localStorage.setItem(key, JSON.stringify(val));
+    localStorage.setItem(key, JSON.stringify(safeVal));
   } catch (e: any) {
     // Check if error is QuotaExceededError
     const isQuotaError =
@@ -220,10 +351,9 @@ export function setLocal<T>(key: string, val: T): void {
     if (isQuotaError) {
       console.warn(`[LocalStorage] Cota excedida ao gravar '${key}'. Aplicando higienização de cache local...`);
       try {
-        // Strategy 1: If array of items (like products or catalog), strip heavy base64 photo strings for local cache
-        if (Array.isArray(val)) {
-          const lightweightVal = val.map(sanitizeItemForLocalStorage);
-          localStorage.setItem(key, JSON.stringify(lightweightVal));
+        if (Array.isArray(safeVal)) {
+          const ultraLightVal = sanitizeValueForLocalStorage(safeVal, true);
+          localStorage.setItem(key, JSON.stringify(ultraLightVal));
           return;
         }
 
@@ -243,10 +373,10 @@ export function setLocal<T>(key: string, val: T): void {
         });
 
         // Try writing again
-        localStorage.setItem(key, JSON.stringify(val));
+        localStorage.setItem(key, JSON.stringify(safeVal));
       } catch (recoveryErr) {
-        // Safe failover: in-memory state and Firestore handle all persistence without crashing
-        console.warn(`[LocalStorage] Não foi possível gravar em cache local '${key}'. O Firestore continuará persistindo os dados.`);
+        // Safe failover: in-memory cache and Firestore handle all persistence without crashing
+        console.warn(`[LocalStorage] Não foi possível gravar em cache local '${key}'. O cache em memória e o Firestore continuarão persistindo os dados.`);
       }
     } else {
       console.warn('Local storage write warning:', e?.message || e);
@@ -260,13 +390,13 @@ const CURRENT_DATA_VERSION = '2026_10_15_v1';
 // Inicializar armazenamento local com dados iniciais se vazio sem apagar a sessão do usuário
 export function initializeStorage() {
   if (typeof window !== 'undefined') {
-    // Clean oversized base64 cached items if present to prevent quota overflow
+    // Remove any leftover base64/blob image strings cached in localStorage on boot
     try {
       const productCache = localStorage.getItem(STORAGE_KEYS.PRODUCTS);
-      if (productCache && productCache.length > 500000) {
+      if (productCache && (productCache.includes('data:') || productCache.includes('blob:'))) {
         const parsed = JSON.parse(productCache);
         if (Array.isArray(parsed)) {
-          const sanitized = parsed.map(sanitizeItemForLocalStorage);
+          const sanitized = parsed.map((item) => sanitizeItemForLocalStorage(item, false));
           localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(sanitized));
         }
       }
@@ -274,10 +404,10 @@ export function initializeStorage() {
 
     try {
       const catalogCache = localStorage.getItem(STORAGE_KEYS.CATALOG);
-      if (catalogCache && catalogCache.length > 500000) {
+      if (catalogCache && (catalogCache.includes('data:') || catalogCache.includes('blob:'))) {
         const parsed = JSON.parse(catalogCache);
         if (Array.isArray(parsed)) {
-          const sanitized = parsed.map(sanitizeItemForLocalStorage);
+          const sanitized = parsed.map((item) => sanitizeItemForLocalStorage(item, false));
           localStorage.setItem(STORAGE_KEYS.CATALOG, JSON.stringify(sanitized));
         }
       }
@@ -350,9 +480,13 @@ export function calculateProductStats(products: ProductItem[]): ProductStats {
 export function subscribeToProducts(
   onUpdate: (products: ProductItem[], stats: ProductStats) => void
 ): () => void {
-  // 1. Notifica inicialmente com o cache local para carregamento instantâneo
-  const cachedProducts = getLocal<ProductItem[]>(STORAGE_KEYS.PRODUCTS, []);
+  // 1. Notifica inicialmente com o cache em memória ou local para carregamento instantâneo
+  const cachedProducts =
+    inMemoryCollections[STORAGE_KEYS.PRODUCTS]?.length > 0
+      ? inMemoryCollections[STORAGE_KEYS.PRODUCTS]
+      : getLocal<ProductItem[]>(STORAGE_KEYS.PRODUCTS, []);
   if (cachedProducts && cachedProducts.length > 0) {
+    inMemoryCollections[STORAGE_KEYS.PRODUCTS] = cachedProducts;
     onUpdate(cachedProducts, calculateProductStats(cachedProducts));
   }
 
@@ -375,6 +509,7 @@ export function subscribeToProducts(
               isManualSelection: boolean;
               timestamp?: string;
               user?: { id: string; nome: string };
+              allocations?: any[];
             }
           >
         >(STORAGE_KEYS.MANUAL_WINNERS, {});
@@ -383,6 +518,21 @@ export function subscribeToProducts(
           const data = docSnap.data() as ProductItem;
           const manual = manualWinnersMap[docSnap.id];
           if (manual && manual.isManualSelection) {
+            const allocations =
+              Array.isArray(manual.allocations) && manual.allocations.length > 0
+                ? manual.allocations
+                : Array.isArray(data.fornecedoresSelecionados) && data.fornecedoresSelecionados.length > 0
+                ? data.fornecedoresSelecionados
+                : [
+                    {
+                      supplierId: manual.supplierId,
+                      supplierName: manual.supplierName || data.fornecedorEscolhidoNome || '',
+                      price: manual.price ?? data.manualSelectionPrice,
+                      quantidadeCompra: data.quantidadePedido,
+                      escolhidoEm: manual.timestamp || data.manualSelectionTimestamp,
+                      escolhidoPor: manual.user || data.manualSelectionUser,
+                    },
+                  ];
             return {
               ...data,
               id: docSnap.id,
@@ -392,6 +542,17 @@ export function subscribeToProducts(
               manualSelectionPrice: manual.price ?? data.manualSelectionPrice,
               manualSelectionTimestamp: manual.timestamp || data.manualSelectionTimestamp,
               manualSelectionUser: manual.user || data.manualSelectionUser,
+              fornecedoresSelecionados: allocations,
+            };
+          }
+          if (manual && manual.isManualSelection === false) {
+            return {
+              ...data,
+              id: docSnap.id,
+              fornecedorEscolhidoId: '',
+              fornecedorEscolhidoNome: '',
+              isManualSelection: false,
+              fornecedoresSelecionados: [],
             };
           }
           return {
@@ -400,14 +561,34 @@ export function subscribeToProducts(
           };
         }) as ProductItem[];
 
-        // Atualiza o cache local fielmente sem misturar dados fantasmas ou deletados
-        setLocal(STORAGE_KEYS.PRODUCTS, liveProducts);
+        // Preserva a ordem atual em memória para evitar saltos na lista durante edições (ex: escolha na Disputa)
+        const existingOrderSource =
+          inMemoryCollections[STORAGE_KEYS.PRODUCTS]?.length > 0
+            ? inMemoryCollections[STORAGE_KEYS.PRODUCTS]
+            : getLocal<ProductItem[]>(STORAGE_KEYS.PRODUCTS, []);
+        let orderedLiveProducts = liveProducts;
+        if (existingOrderSource.length > 0 && liveProducts.length > 0) {
+          const orderIndex = new Map<string, number>(
+            existingOrderSource.map((p: ProductItem, i: number) => [p.id, i])
+          );
+          orderedLiveProducts = [...liveProducts].sort((a, b) => {
+            const idxA = orderIndex.get(a.id);
+            const idxB = orderIndex.get(b.id);
+            if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+            if (idxA !== undefined) return 1;
+            if (idxB !== undefined) return -1;
+            return 0;
+          });
+        }
+
+        // Atualiza o cache local e em memória fielmente sem misturar dados fantasmas ou deletados
+        setLocal(STORAGE_KEYS.PRODUCTS, orderedLiveProducts);
 
         // Calcula os totais em tempo real diretamente dos dados do Firestore
-        const stats = calculateProductStats(liveProducts);
+        const stats = calculateProductStats(orderedLiveProducts);
 
         // Notifica a aplicação e recalcula todas as contagens instantaneamente
-        onUpdate(liveProducts, stats);
+        onUpdate(orderedLiveProducts, stats);
       },
       (error: any) => {
         console.warn('[Firestore] Ouvinte onSnapshot de produtos:', error?.message || error);
@@ -542,14 +723,28 @@ export function sanitizeForFirestore<T>(data: T): T {
   return clean as T;
 }
 
+// Higieniza payload antes de gravar no Firestore: garante que base64/blob nunca sejam gravados no Firestore
+export function preparePayloadForFirestore<T>(data: T): T {
+  const clean = sanitizeForFirestore(data) as any;
+  if (clean && typeof clean === 'object' && !Array.isArray(clean)) {
+    if (typeof clean.fotoUrl === 'string' && (isBase64ImageUrl(clean.fotoUrl) || isBlobImageUrl(clean.fotoUrl))) {
+      delete clean.fotoUrl;
+    }
+  }
+  return clean as T;
+}
+
 // Operações de escrita que gravam no Firestore, no LocalStorage e no backend
 export async function saveDocument<T extends { id: string }>(
   collectionName: string,
   storageKey: string,
   item: T
 ) {
-  // 1. Atualiza localmente imediatamente para interface instantânea
-  const currentList = getLocal<T[]>(storageKey, []);
+  // 1. Atualiza localmente imediatamente para interface instantânea usando cache em memória + localStorage
+  const memList = inMemoryCollections[storageKey] as T[] | undefined;
+  const localList = getLocal<T[]>(storageKey, []);
+  const currentList = memList && memList.length > 0 ? memList : localList;
+  const hadBaseList = currentList.length > 0;
   const index = currentList.findIndex((i) => i.id === item.id);
   let updatedList: T[];
   if (index >= 0) {
@@ -560,17 +755,19 @@ export async function saveDocument<T extends { id: string }>(
   }
   setLocal(storageKey, updatedList);
 
-  // Dispara evento para reatividade na mesma janela fora do ciclo síncrono de render
-  setTimeout(() => {
-    window.dispatchEvent(new CustomEvent(`sync_${storageKey}`, { detail: updatedList }));
-  }, 0);
+  // Dispara evento para reatividade na mesma janela apenas quando a lista base é íntegra
+  if (hadBaseList || index >= 0) {
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent(`sync_${storageKey}`, { detail: updatedList }));
+    }, 0);
+  }
 
-  // 2. Persiste no Firestore em tempo real se a cota não estiver esgotada
+  // 2. Persiste no Firestore em tempo real se a cota não estiver esgotada (sem nunca gravar base64)
   if (!isFirestoreQuotaExhausted) {
     try {
       const docRef = doc(db, collectionName, item.id);
-      const cleanItem = sanitizeForFirestore(item);
-      await setDoc(docRef, cleanItem, { merge: true });
+      const cleanFirestoreItem = preparePayloadForFirestore(item);
+      await setDoc(docRef, cleanFirestoreItem, { merge: true });
     } catch (err: any) {
       if (err?.code === 'resource-exhausted' || (err?.message && err.message.toLowerCase().includes('quota'))) {
         markFirestoreQuotaExhausted();
@@ -584,7 +781,10 @@ export async function saveDocument<T extends { id: string }>(
 
   // 3. Persiste no servidor backend se disponível
   try {
-    const cleanItem = sanitizeForFirestore(item);
+    const cleanItem = sanitizeForFirestore(item) as any;
+    if (cleanItem && typeof cleanItem.fotoUrl === 'string' && isBlobImageUrl(cleanItem.fotoUrl)) {
+      delete cleanItem.fotoUrl;
+    }
     fetch('/api/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -599,7 +799,8 @@ export async function removeDocument<T extends { id: string }>(
   id: string
 ) {
   // 1. Atualiza localmente imediatamente
-  const currentList = getLocal<T[]>(storageKey, []);
+  const memList = inMemoryCollections[storageKey] as T[] | undefined;
+  const currentList = memList && memList.length > 0 ? memList : getLocal<T[]>(storageKey, []);
   const updatedList = currentList.filter((i) => i.id !== id);
   setLocal(storageKey, updatedList);
 
@@ -633,6 +834,119 @@ export async function removeDocument<T extends { id: string }>(
   } catch {}
 }
 
+// Operação em lote para gravar múltiplos documentos de uma vez (Firestore writeBatch + LocalStorage + backend)
+export async function saveDocumentsBatch<T extends { id: string }>(
+  collectionName: string,
+  storageKey: string,
+  items: T[]
+) {
+  if (!items || items.length === 0) return;
+
+  // 1. Atualiza localmente de forma atômica
+  const memList = inMemoryCollections[storageKey] as T[] | undefined;
+  const currentList = memList && memList.length > 0 ? memList : getLocal<T[]>(storageKey, []);
+  const map = new Map<string, T>(currentList.map((i) => [i.id, i]));
+  items.forEach((item) => {
+    map.set(item.id, item);
+  });
+  const updatedList = Array.from(map.values());
+  setLocal(storageKey, updatedList);
+
+  setTimeout(() => {
+    window.dispatchEvent(new CustomEvent(`sync_${storageKey}`, { detail: updatedList }));
+  }, 0);
+
+  // 2. Grava no Firestore em lotes de até 400 documentos (sem nunca gravar base64)
+  const cleanFirestoreItems = items.map((item) => preparePayloadForFirestore(item));
+  const cleanBackendItems = items.map((item) => {
+    const c = sanitizeForFirestore(item) as any;
+    if (c && typeof c.fotoUrl === 'string' && isBlobImageUrl(c.fotoUrl)) {
+      delete c.fotoUrl;
+    }
+    return c;
+  });
+  if (!isFirestoreQuotaExhausted) {
+    try {
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < cleanFirestoreItems.length; i += CHUNK_SIZE) {
+        const chunk = cleanFirestoreItems.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach((cleanItem) => {
+          const docRef = doc(db, collectionName, cleanItem.id);
+          batch.set(docRef, cleanItem, { merge: true });
+        });
+        await batch.commit();
+      }
+    } catch (err: any) {
+      if (err?.code === 'resource-exhausted' || (err?.message && err.message.toLowerCase().includes('quota'))) {
+        markFirestoreQuotaExhausted();
+      } else {
+        console.warn(`Erro ao gravar lote no Firestore (${collectionName}):`, err?.message || err);
+      }
+    }
+  }
+
+  // 3. Sincroniza em lote no servidor backend
+  try {
+    fetch('/api/sync-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ collectionName, items: cleanBackendItems }),
+    }).catch(() => {});
+  } catch {}
+}
+
+// Operação em lote para remover múltiplos documentos de uma vez
+export async function removeDocumentsBatch<T extends { id: string }>(
+  collectionName: string,
+  storageKey: string,
+  ids: string[]
+) {
+  if (!ids || ids.length === 0) return;
+
+  const idSet = new Set(ids);
+
+  // 1. Atualiza localmente imediatamente
+  const memList = inMemoryCollections[storageKey] as T[] | undefined;
+  const currentList = memList && memList.length > 0 ? memList : getLocal<T[]>(storageKey, []);
+  const updatedList = currentList.filter((i) => !idSet.has(i.id));
+  setLocal(storageKey, updatedList);
+
+  setTimeout(() => {
+    window.dispatchEvent(new CustomEvent(`sync_${storageKey}`, { detail: updatedList }));
+  }, 0);
+
+  // 2. Remove no Firestore em lotes de até 400 documentos
+  if (!isFirestoreQuotaExhausted) {
+    try {
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+        const chunk = ids.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach((id) => {
+          batch.delete(doc(db, collectionName, id));
+        });
+        await batch.commit();
+      }
+    } catch (err: any) {
+      if (err?.code === 'resource-exhausted' || (err?.message && err.message.toLowerCase().includes('quota'))) {
+        markFirestoreQuotaExhausted();
+      } else {
+        console.warn(`Erro ao remover lote no Firestore (${collectionName}):`, err?.message || err);
+      }
+    }
+  }
+
+  // 3. Remove em lote no servidor backend
+  try {
+    fetch('/api/sync-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ collectionName, action: 'delete', ids }),
+    }).catch(() => {});
+  } catch {}
+}
+
 // Sincroniza todos os dados locais existentes diretamente para o Firestore
 export async function syncAllLocalToFirestore(): Promise<{
   success: boolean;
@@ -659,10 +973,11 @@ export async function syncAllLocalToFirestore(): Promise<{
     ];
 
     for (const { name, key } of collectionsToSync) {
-      const items = getLocal<any[]>(key, []);
+      const memItems = inMemoryCollections[key];
+      const items = memItems && memItems.length > 0 ? memItems : getLocal<any[]>(key, []);
       for (const item of items) {
         if (item && item.id) {
-          await setDoc(doc(db, name, item.id), item, { merge: true });
+          await setDoc(doc(db, name, item.id), preparePayloadForFirestore(item), { merge: true });
           count++;
         }
       }
@@ -703,6 +1018,8 @@ export async function fetchServerData() {
 }
 
 export async function clearProductsAndQuotesCache() {
+  delete inMemoryCollections[STORAGE_KEYS.PRODUCTS];
+  delete inMemoryCollections[STORAGE_KEYS.QUOTES];
   setLocal(STORAGE_KEYS.PRODUCTS, []);
   setLocal(STORAGE_KEYS.QUOTES, []);
   window.dispatchEvent(new CustomEvent(`sync_${STORAGE_KEYS.PRODUCTS}`, { detail: [] }));

@@ -10,6 +10,7 @@ interface PrintQuoteModalProps {
   supplier: Supplier;
   list: PurchaseList;
   products: ProductItem[];
+  isOrder?: boolean;
 }
 
 export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
@@ -19,15 +20,27 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   supplier,
   list,
   products,
+  isOrder = false,
 }) => {
   const [copied, setCopied] = React.useState(false);
 
   if (!isOpen) return null;
 
   const listProducts = products.filter((p) => p.listaId === list.id && p.status !== 'comprado');
+  const productsToPrint = isOrder
+    ? listProducts.filter((p) => {
+        const resp = quote.itens?.[p.id];
+        return resp && Number(resp.precoUnitario) > 0 && Number(resp.quantidade) > 0;
+      })
+    : listProducts;
 
-  const total = Object.entries(quote.itens || {}).reduce((acc, [pId, resp]) => {
-    return acc + (Number(resp.precoUnitario) || 0) * (Number(resp.quantidade) || 0);
+  const total = productsToPrint.reduce((acc, p) => {
+    const resp = quote.itens?.[p.id];
+    const price = Number(resp?.precoUnitario) || 0;
+    const qty = isOrder
+      ? Math.max(0, Number(resp?.quantidade) || 0)
+      : Number(resp?.quantidade) || p.quantidade;
+    return acc + price * qty;
   }, 0);
 
   const handlePrint = () => {
@@ -35,16 +48,20 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   };
 
   const handleCopyText = () => {
-    let text = `*MAPA DE COTAÇÃO - ${list.fabrica.toUpperCase()}*\n`;
+    let text = isOrder
+      ? `*PEDIDO DE COMPRA - ${list.fabrica.toUpperCase()}*\n`
+      : `*MAPA DE COTAÇÃO - ${list.fabrica.toUpperCase()}*\n`;
     text += `Fornecedor: ${supplier.nome}\n`;
     text += `Contato: ${supplier.contatoNome} (${supplier.telefone})\n`;
     text += `Data: ${formatDateTime(quote.atualizadoEm || new Date().toISOString())}\n\n`;
-    text += `ITENS COTADOS:\n`;
+    text += isOrder ? `ITENS DO PEDIDO:\n` : `ITENS COTADOS:\n`;
 
-    listProducts.forEach((p, idx) => {
+    productsToPrint.forEach((p, idx) => {
       const resp = quote.itens?.[p.id];
-      const price = resp?.precoUnitario || 0;
-      const qty = resp?.quantidade || p.quantidade;
+      const price = Number(resp?.precoUnitario) || 0;
+      const qty = isOrder
+        ? Math.max(0, Number(resp?.quantidade) || 0)
+        : Number(resp?.quantidade) || p.quantidade;
       const sub = price * qty;
       text += `${idx + 1}. ${p.nome} (${p.prioridade.toUpperCase()})\n`;
       text += `   Qtd: ${qty} ${p.unidade} | Unit: ${formatCurrency(price)} | Subtotal: ${formatCurrency(sub)}\n`;
@@ -103,7 +120,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
             <div className="flex items-start justify-between">
               <div>
                 <h1 className="text-xl font-black text-slate-900 tracking-tight">
-                  RELATÓRIO DE COTAÇÃO DE COMPRAS
+                  {isOrder ? 'PEDIDO DE COMPRA' : 'RELATÓRIO DE COTAÇÃO DE COMPRAS'}
                 </h1>
                 <p className="text-xs font-semibold text-slate-600 mt-0.5">
                   Fábrica / Indústria: <strong className="text-slate-900">{list.fabrica}</strong> • Lista: {list.nome}
@@ -153,10 +170,12 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {listProducts.map((p, idx) => {
+                {productsToPrint.map((p, idx) => {
                   const resp = quote.itens?.[p.id];
-                  const price = resp?.precoUnitario || 0;
-                  const qty = resp?.quantidade || p.quantidade;
+                  const price = Number(resp?.precoUnitario) || 0;
+                  const qty = isOrder
+                    ? Math.max(0, Number(resp?.quantidade) || 0)
+                    : Number(resp?.quantidade) || p.quantidade;
                   const sub = price * qty;
                   const pConfig = PRIORITY_CONFIG[p.prioridade];
 
@@ -175,7 +194,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                       <td className="py-2 px-2 text-right font-mono font-semibold">
                         {formatCurrency(price)}
                       </td>
-                      <td className="py-2 px-2 text-slate-600">{resp?.ma || p.marca}</td>
+                      <td className="py-2 px-2 text-slate-600">{(resp?.ma || '').trim() || '-'}</td>
                       <td className="py-2 px-2 text-right font-mono font-bold text-slate-900">
                         {formatCurrency(sub)}
                       </td>

@@ -97,7 +97,8 @@ function mergeQuoteItems(existingItens: any = {}, incomingItens: any = {}) {
   return merged;
 }
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '100mb' }));
+app.use(express.urlencoded({ limit: '100mb', extended: true }));
 
 // API Endpoints
 app.get('/api/health', (_req: Request, res: Response) => {
@@ -155,14 +156,26 @@ app.post('/api/sync', (req: Request, res: Response) => {
   res.json({ success: true, count: dbState[collectionName as keyof DatabaseSchema].length });
 });
 
-// Sync batch items to reduce requests
+// Sync batch items to reduce requests (supports upsert with items[] or delete with action='delete' & ids[])
 app.post('/api/sync-batch', (req: Request, res: Response) => {
-  const { collectionName, items } = req.body;
-  if (!collectionName || !(collectionName in dbState) || !Array.isArray(items)) {
-    return res.status(400).json({ error: 'Dados inválidos' });
+  const { collectionName, items, action, ids } = req.body;
+  if (!collectionName || !(collectionName in dbState)) {
+    return res.status(400).json({ error: 'Coleção inválida' });
   }
 
   const list = dbState[collectionName as keyof DatabaseSchema] as any[];
+
+  if (action === 'delete' && Array.isArray(ids)) {
+    const idSet = new Set(ids);
+    dbState[collectionName as keyof DatabaseSchema] = list.filter((x: any) => !idSet.has(x.id)) as any;
+    persistDb();
+    return res.json({ success: true, count: ids.length });
+  }
+
+  if (!Array.isArray(items)) {
+    return res.status(400).json({ error: 'Dados inválidos' });
+  }
+
   const map = new Map(list.map((x: any) => [x.id, x]));
   items.forEach((item: any) => {
     if (item && item.id) map.set(item.id, item);

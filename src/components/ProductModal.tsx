@@ -12,21 +12,30 @@ import {
   ListPlus,
   Trash2,
   Barcode as BarcodeIcon,
-  ChevronDown
+  ChevronDown,
+  AlertCircle,
+  Loader2
 } from 'lucide-react';
 import { ProductItem, Priority, UserProfile, PurchaseList, CatalogProduct } from '../types';
 import { getUserColorHex, capitalizeWords } from '../utils';
 import { CameraModal } from './CameraModal';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
-import { compressImage } from '../utils/imageUtils';
+import { compressImageToBlob } from '../utils/imageUtils';
+import {
+  uploadImageBlobToStorage,
+  translateStorageError,
+  isBlobImageUrl,
+} from '../firebase';
 
 interface ProductModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSave: (
     productData: Omit<ProductItem, 'id' | 'criadoEm'> & { id?: string },
-    saveToCatalog?: boolean
-  ) => void;
+    saveToCatalog?: boolean,
+    pendingPhotoBlob?: Blob | null
+  ) => void | Promise<void>;
+  onSaveToCatalog?: (item: Omit<CatalogProduct, 'id'> & { id?: string }) => void | Promise<void>;
   productToEdit?: ProductItem | null;
   activeList: PurchaseList;
   users: UserProfile[];
@@ -51,6 +60,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   isOpen,
   onClose,
   onSave,
+  onSaveToCatalog,
   productToEdit,
   activeList,
   users,
@@ -66,15 +76,37 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [quantidade, setQuantidade] = useState<number>(1);
   const [unidade, setUnidade] = useState('unidade(s)');
   const [fotoUrl, setFotoUrl] = useState<string>('');
+  const [pendingPhotoBlob, setPendingPhotoBlob] = useState<Blob | null>(null);
+  const [isProcessingPhoto, setIsProcessingPhoto] = useState(false);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [showCatalogSuggestions, setShowCatalogSuggestions] = useState(false);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
 
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const draftProductIdRef = useRef<string>('');
+  const previewObjectUrlRef = useRef<string | null>(null);
+
+  const revokePreviewUrl = () => {
+    if (previewObjectUrlRef.current && previewObjectUrlRef.current.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(previewObjectUrlRef.current);
+      } catch {}
+    }
+    previewObjectUrlRef.current = null;
+  };
 
   useEffect(() => {
+    revokePreviewUrl();
+    setPendingPhotoBlob(null);
+    setIsProcessingPhoto(false);
+    setIsUploadingPhoto(false);
+    setPhotoError(null);
+
     if (productToEdit) {
+      draftProductIdRef.current = productToEdit.id || `prod-${Date.now()}`;
       setPrioridade(productToEdit.prioridade || 'cotacao');
       setSelectedUserId(productToEdit.criadoPor?.id || currentUser?.id || '');
       setCodigoBarras(productToEdit.codigoBarras || '');
@@ -84,6 +116,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setUnidade(productToEdit.unidade || 'unidade(s)');
       setFotoUrl(productToEdit.fotoUrl || '');
     } else {
+      draftProductIdRef.current = `prod-${Date.now()}`;
       setPrioridade('cotacao'); // Default selected in Screenshot
       setSelectedUserId(currentUser?.id || '');
       setCodigoBarras('');
@@ -94,6 +127,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setFotoUrl('');
     }
   }, [productToEdit, activeList, currentUser, isOpen]);
+
+  useEffect(() => {
+    return () => {
+      revokePreviewUrl();
+    };
+  }, []);
 
   if (!isOpen) return null;
 
@@ -112,7 +151,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setUnidade(matchUnit || catItem.unidadePadrao);
     }
     if (catItem.codigoBarras) setCodigoBarras(catItem.codigoBarras);
-    if (catItem.fotoUrl) setFotoUrl(catItem.fotoUrl);
+    if (catItem.fotoUrl) {
+      revokePreviewUrl();
+      setPendingPhotoBlob(null);
+      setPhotoError(null);
+      setFotoUrl(catItem.fotoUrl);
+    }
     setShowCatalogSuggestions(false);
   };
 
@@ -138,7 +182,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         );
         setUnidade(matchUnit || matched.unidadePadrao);
       }
-      if (matched.fotoUrl && !fotoUrl) setFotoUrl(matched.fotoUrl);
+      if (matched.fotoUrl && !fotoUrl) {
+        revokePreviewUrl();
+        setPendingPhotoBlob(null);
+        setPhotoError(null);
+        setFotoUrl(matched.fotoUrl);
+      }
       if (matched.prioridadePadrao) setPrioridade(matched.prioridadePadrao);
     }
   };
@@ -146,16 +195,19 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      setPhotoError(null);
+      setIsProcessingPhoto(true);
       try {
-        const compressed = await compressImage(file, 640, 640, 0.70);
-        setFotoUrl(compressed);
-      } catch (err) {
+        const compressed = await compressImageToBlob(file, 800, 800, 0.7);
+        revokePreviewUrl();
+        previewObjectUrlRef.current = compressed.previewUrl;
+        setFotoUrl(compressed.previewUrl);
+        setPendingPhotoBlob(compressed.blob);
+      } catch (err: any) {
         console.warn('Erro ao processar imagem:', err);
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          setFotoUrl(reader.result as string);
-        };
-        reader.readAsDataURL(file);
+        setPhotoError(err?.message || 'Não foi possível processar a imagem selecionada. Tente outra foto.');
+      } finally {
+        setIsProcessingPhoto(false);
       }
       // Reset input value so selecting the same file again triggers onChange
       e.target.value = '';
@@ -170,20 +222,78 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     setQuantidade((prev) => (prev > 0 ? (prev > 1 ? prev - 1 : 0) : 0));
   };
 
-  const handleSaveAction = (saveToCatalog: boolean, onlyCatalog = false) => {
-    if (!nome.trim()) {
+  const handleSaveAction = async (saveToCatalog: boolean, onlyCatalog = false) => {
+    if (!nome.trim() || isUploadingPhoto || isProcessingPhoto) {
       return;
     }
 
     const user = users.find((u) => u.id === selectedUserId) || currentUser;
+    const prodId = (productToEdit && productToEdit.id) ? productToEdit.id : (draftProductIdRef.current || `prod-${Date.now()}`);
+    let finalFotoUrl = fotoUrl;
+
+    setPhotoError(null);
+
+    if (pendingPhotoBlob) {
+      setIsUploadingPhoto(true);
+      try {
+        if (onlyCatalog) {
+          const existingCatalogItem = catalog.find(
+            (c) => c.nome.toLowerCase() === capitalizeWords(nome.trim()).toLowerCase()
+          );
+          const catId = existingCatalogItem?.id || `cat-${Date.now()}`;
+          finalFotoUrl = await uploadImageBlobToStorage(`catalogo/${catId}.webp`, pendingPhotoBlob);
+          if (onSaveToCatalog) {
+            await onSaveToCatalog({
+              id: catId,
+              nome: capitalizeWords(nome.trim()),
+              marcaPadrao: marca.trim() || activeList?.fabrica || 'Geral',
+              unidadePadrao: unidade,
+              fabricaSugerida: activeList?.fabrica || 'Geral',
+              prioridadePadrao: prioridade,
+              codigoBarras: codigoBarras.trim() || undefined,
+              fotoUrl: finalFotoUrl,
+            });
+          }
+          revokePreviewUrl();
+          setPendingPhotoBlob(null);
+          setIsUploadingPhoto(false);
+          onClose();
+          return;
+        }
+
+        finalFotoUrl = await uploadImageBlobToStorage(`produtos/${prodId}.webp`, pendingPhotoBlob);
+      } catch (err: any) {
+        setPhotoError(translateStorageError(err));
+        setIsUploadingPhoto(false);
+        return;
+      }
+      setIsUploadingPhoto(false);
+    } else if (onlyCatalog && onSaveToCatalog) {
+      const existingCatalogItem = catalog.find(
+        (c) => c.nome.toLowerCase() === capitalizeWords(nome.trim()).toLowerCase()
+      );
+      await onSaveToCatalog({
+        id: existingCatalogItem?.id,
+        nome: capitalizeWords(nome.trim()),
+        marcaPadrao: marca.trim() || activeList?.fabrica || 'Geral',
+        unidadePadrao: unidade,
+        fabricaSugerida: activeList?.fabrica || 'Geral',
+        prioridadePadrao: prioridade,
+        codigoBarras: codigoBarras.trim() || undefined,
+        fotoUrl: isBlobImageUrl(finalFotoUrl) ? '' : (finalFotoUrl || undefined),
+      });
+      onClose();
+      return;
+    }
 
     if (!onlyCatalog) {
       const parsedQtd = typeof quantidade === 'number' ? quantidade : parseFloat(String(quantidade));
       const finalQtd = isNaN(parsedQtd) || parsedQtd < 0 ? 0 : parsedQtd;
+      const safeFotoUrl = isBlobImageUrl(finalFotoUrl) ? '' : (finalFotoUrl || undefined);
 
-      onSave(
+      await onSave(
         {
-          id: productToEdit ? productToEdit.id : undefined,
+          id: productToEdit?.id ? productToEdit.id : prodId,
           listaId: activeList?.id || '',
           nome: capitalizeWords(nome.trim()),
           marca: marca.trim() || activeList?.fabrica || 'Geral',
@@ -199,12 +309,16 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           },
           status: productToEdit ? productToEdit.status : 'pendente',
           codigoBarras: codigoBarras.trim() || undefined,
-          fotoUrl: fotoUrl || undefined,
+          fotoUrl: safeFotoUrl,
           fornecedorEscolhidoId: productToEdit?.fornecedorEscolhidoId,
         },
-        saveToCatalog
+        saveToCatalog,
+        pendingPhotoBlob
       );
     }
+
+    revokePreviewUrl();
+    setPendingPhotoBlob(null);
     onClose();
   };
 
@@ -525,17 +639,42 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                       alt="Foto do produto"
                       className="w-full h-full object-cover"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setFotoUrl('')}
-                      className="absolute top-0 right-0 p-0.5 bg-rose-600 text-white rounded-bl"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
+                    {isUploadingPhoto && (
+                      <div className="absolute inset-0 bg-slate-900/60 flex items-center justify-center">
+                        <Loader2 className="w-4 h-4 text-white animate-spin" />
+                      </div>
+                    )}
+                    {!isUploadingPhoto && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          revokePreviewUrl();
+                          setPendingPhotoBlob(null);
+                          setPhotoError(null);
+                          setFotoUrl('');
+                        }}
+                        className="absolute top-0 right-0 p-0.5 bg-rose-600 text-white rounded-bl cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
                 ) : (
-                  <span className="text-xs font-semibold text-slate-400 pl-2">
-                    Nenhuma foto
+                  <span className="text-xs font-semibold text-slate-400 pl-2 flex items-center gap-1.5">
+                    {isProcessingPhoto ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                        <span className="text-blue-600">Comprimindo foto...</span>
+                      </>
+                    ) : (
+                      'Nenhuma foto'
+                    )}
+                  </span>
+                )}
+                {(isUploadingPhoto || (fotoUrl && isProcessingPhoto)) && (
+                  <span className="text-[11px] font-bold text-blue-600 flex items-center gap-1">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span>{isUploadingPhoto ? 'Enviando para nuvem...' : 'Comprimindo...'}</span>
                   </span>
                 )}
               </div>
@@ -564,8 +703,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 {/* Blue Camera Button - opens live camera viewfinder */}
                 <button
                   type="button"
+                  disabled={isUploadingPhoto || isProcessingPhoto}
                   onClick={() => setIsCameraOpen(true)}
-                  className="w-10 h-10 rounded-xl bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition-colors cursor-pointer shadow-xs active:scale-95"
+                  className="w-10 h-10 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white flex items-center justify-center transition-colors cursor-pointer shadow-xs active:scale-95"
                   title="Tirar foto com a câmera"
                 >
                   <Camera className="w-4 h-4" />
@@ -574,31 +714,45 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 {/* Gallery Button */}
                 <button
                   type="button"
+                  disabled={isUploadingPhoto || isProcessingPhoto}
                   onClick={() => galleryInputRef.current?.click()}
-                  className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 flex items-center justify-center transition-colors cursor-pointer shadow-2xs active:scale-95"
+                  className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 text-slate-700 flex items-center justify-center transition-colors cursor-pointer shadow-2xs active:scale-95"
                   title="Selecionar foto da galeria"
                 >
                   <ImageIcon className="w-4 h-4" />
                 </button>
               </div>
             </div>
+
+            {photoError && (
+              <div className="mt-2 p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-xs text-rose-800">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span className="flex-1 leading-snug font-medium">{photoError}</span>
+              </div>
+            )}
           </div>
 
-          {/* Action Row: [ ≡+ Lista e Base ] [ 🗄️ Salvar na Base ] matching Screenshot */}
+          {/* Action Row: [ ≡+ Salvar na Lista ] [ 🗄️ Salvar na Base ] */}
           <div className="grid grid-cols-2 gap-2.5 pt-1">
             <button
               type="button"
-              onClick={() => handleSaveAction(true)}
-              className="py-3 px-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer"
+              disabled={isUploadingPhoto || isProcessingPhoto}
+              onClick={() => handleSaveAction(false)}
+              className="py-3 px-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer"
             >
-              <ListPlus className="w-4 h-4" />
-              <span>Lista e Base</span>
+              {isUploadingPhoto ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <ListPlus className="w-4 h-4" />
+              )}
+              <span>{isUploadingPhoto ? 'Enviando...' : 'Salvar na Lista'}</span>
             </button>
 
             <button
               type="button"
+              disabled={isUploadingPhoto || isProcessingPhoto}
               onClick={() => handleSaveAction(true, true)}
-              className="py-3 px-3 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+              className="py-3 px-3 rounded-2xl bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-200 text-slate-800 font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-2xs cursor-pointer"
             >
               <Database className="w-4 h-4 text-slate-600" />
               <span>Salvar na Base</span>
@@ -609,11 +763,21 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           <div className="pt-1 pb-2">
             <button
               type="button"
+              disabled={isUploadingPhoto || isProcessingPhoto}
               onClick={() => handleSaveAction(true)}
-              className="w-full py-4 px-4 rounded-2xl bg-[#5984e8] hover:bg-blue-600 text-white font-black text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-blue-500/25 active:scale-98 cursor-pointer"
+              className="w-full py-4 px-4 rounded-2xl bg-[#5984e8] hover:bg-blue-600 disabled:opacity-60 text-white font-black text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-blue-500/25 active:scale-98 cursor-pointer"
             >
-              <Check className="w-5 h-5 stroke-[2.5]" />
-              <span>Salvar na Lista e na Base de Dados</span>
+              {isUploadingPhoto ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <span>Enviando foto para o Storage...</span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-5 h-5 stroke-[2.5]" />
+                  <span>Salvar na Lista e na Base de Dados</span>
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -623,7 +787,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       <CameraModal
         isOpen={isCameraOpen}
         onClose={() => setIsCameraOpen(false)}
-        onCapture={(photo) => setFotoUrl(photo)}
+        onCapture={(previewUrl, blob) => {
+          revokePreviewUrl();
+          if (previewUrl.startsWith('blob:')) {
+            previewObjectUrlRef.current = previewUrl;
+          }
+          setFotoUrl(previewUrl);
+          setPendingPhotoBlob(blob || null);
+          setPhotoError(null);
+        }}
         title={nome.trim() ? `Foto de: ${nome}` : 'Tirar Foto do Produto'}
       />
 

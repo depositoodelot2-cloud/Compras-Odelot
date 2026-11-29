@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Plus, Barcode, CheckCircle2, ChevronDown, Check, AlertCircle, RefreshCw } from 'lucide-react';
 import {
   PurchaseList,
@@ -8,6 +8,7 @@ import {
   UserProfile,
   CatalogProduct,
   Priority,
+  SelectedSupplierAllocation,
 } from './types';
 import {
   initializeStorage,
@@ -16,6 +17,8 @@ import {
   ProductStats,
   saveDocument,
   removeDocument,
+  saveDocumentsBatch,
+  removeDocumentsBatch,
   STORAGE_KEYS,
   INITIAL_USERS,
   INITIAL_LISTS,
@@ -37,6 +40,11 @@ import {
   getDocs,
   query,
   where,
+  deleteImageFromStorage,
+  uploadImageBlobToStorage,
+  extractStoragePathFromUrl,
+  isFirebaseStorageUrl,
+  isBlobImageUrl,
 } from './firebase';
 import { Header } from './components/Header';
 import { PriorityFilters } from './components/PriorityFilters';
@@ -50,10 +58,16 @@ import { SupplierPortalView } from './components/SupplierPortalView';
 import { PrintQuoteModal } from './components/PrintQuoteModal';
 import { BottomNav } from './components/BottomNav';
 import { UserSwitchModal } from './components/UserSwitchModal';
-import { decodePortalPayload, syncPortalDataToServer, capitalizeWords, resolveProductImage, mergeQuoteItems } from './utils';
+import { decodePortalPayload, syncPortalDataToServer, capitalizeWords, resolveProductImage, mergeQuoteItems, getProductManualAllocations } from './utils';
 import { LoginView } from './components/LoginView';
 import { BarcodeScannerModal } from './components/BarcodeScannerModal';
 import { ClearCacheModal } from './components/ClearCacheModal';
+import {
+  BatchSelectionBar,
+  BatchRemoveConfirmModal,
+  BatchUndoSnackbar,
+  PurchasedHistoryModal,
+} from './components/BatchSelectionBar';
 
 const DEFAULT_EMPTY_LIST: PurchaseList = {
   id: '',
@@ -123,6 +137,8 @@ export default function App() {
   // Application Data States
   const [lists, setLists] = useState<PurchaseList[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
+  const productsRef = useRef<ProductItem[]>([]);
+  productsRef.current = products;
   const [productStats, setProductStats] = useState<ProductStats | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [quotes, setQuotes] = useState<SupplierQuote[]>([]);
@@ -219,7 +235,29 @@ export default function App() {
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [selectedPriority, setSelectedPriority] = useState<Priority | 'total'>('total');
   const [selectedUserId, setSelectedUserId] = useState<string | 'todos'>('todos');
-  const [selectAllActive, setSelectAllActive] = useState<boolean>(false);
+  const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(new Set());
+  const [rangeAnchorId, setRangeAnchorId] = useState<string | null>(null);
+  const [isRangeMode, setIsRangeMode] = useState<boolean>(false);
+  const [isBatchRemoveConfirmOpen, setIsBatchRemoveConfirmOpen] = useState<boolean>(false);
+  const [isPurchasedHistoryOpen, setIsPurchasedHistoryOpen] = useState<boolean>(false);
+  const [undoBatchState, setUndoBatchState] = useState<{
+    action: 'removed' | 'purchased';
+    items: ProductItem[];
+    expiresAt: number;
+  } | null>(null);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastPointerHandledAtRef = useRef<number>(0);
+  const listScrollContainerRef = useRef<HTMLDivElement>(null);
+  const dragSelectRef = useRef<{
+    active: boolean;
+    hasDragged: boolean;
+    startId: string;
+    startIndex: number;
+    lastIndex: number;
+    startY: number;
+    targetSelected: boolean;
+    shiftKey: boolean;
+  } | null>(null);
 
   // Modals
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
@@ -257,6 +295,7 @@ export default function App() {
     quote: SupplierQuote;
     supplier: Supplier;
     list: PurchaseList;
+    isOrder?: boolean;
   } | null>(null);
 
   // Initialize Storage & Firebase Subscriptions
@@ -336,26 +375,58 @@ export default function App() {
           const currentManual = getLocal<Record<string, any>>(STORAGE_KEYS.MANUAL_WINNERS, {});
           let changed = false;
           disputes.forEach((sel) => {
-            if (sel && sel.productId) {
-              if (sel.ativo && sel.fornecedorEscolhidoId) {
-                if (
-                  !currentManual[sel.productId] ||
-                  currentManual[sel.productId].supplierId !== sel.fornecedorEscolhidoId
-                ) {
-                  currentManual[sel.productId] = {
-                    supplierId: sel.fornecedorEscolhidoId,
-                    supplierName: sel.fornecedorEscolhidoNome || '',
-                    price: sel.precoNoMomento || 0,
-                    isManualSelection: true,
-                    timestamp: sel.escolhidoEm || '',
-                    user: sel.escolhidoPor || { id: 'admin', nome: 'Administrador' },
-                  };
-                  changed = true;
-                }
-              } else if (sel.ativo === false && currentManual[sel.productId]) {
-                delete currentManual[sel.productId];
+            if (!sel || !sel.productId) return;
+            const existing = currentManual[sel.productId];
+            const incomingTs = sel.escolhidoEm ? new Date(sel.escolhidoEm).getTime() : 0;
+            const existingTs = existing?.timestamp ? new Date(existing.timestamp).getTime() : 0;
+            if (existingTs > 0 && incomingTs > 0 && incomingTs < existingTs) {
+              return;
+            }
+
+            const incomingAllocs: SelectedSupplierAllocation[] | null =
+              Array.isArray(sel.fornecedoresSelecionados) && sel.fornecedoresSelecionados.length > 0
+                ? sel.fornecedoresSelecionados
+                : sel.ativo && sel.fornecedorEscolhidoId
+                ? [
+                    {
+                      supplierId: sel.fornecedorEscolhidoId,
+                      supplierName: sel.fornecedorEscolhidoNome || '',
+                      price: sel.precoNoMomento || 0,
+                      escolhidoEm: sel.escolhidoEm || '',
+                      escolhidoPor: sel.escolhidoPor || { id: 'admin', nome: 'Administrador' },
+                    },
+                  ]
+                : null;
+
+            if (sel.ativo && incomingAllocs && incomingAllocs.length > 0) {
+              const primary = incomingAllocs[0];
+              const existingJson = JSON.stringify(existing?.allocations || []);
+              const incomingJson = JSON.stringify(incomingAllocs);
+              if (
+                !existing ||
+                !existing.isManualSelection ||
+                existing.supplierId !== primary.supplierId ||
+                existingJson !== incomingJson
+              ) {
+                currentManual[sel.productId] = {
+                  supplierId: primary.supplierId,
+                  supplierName: primary.supplierName || sel.fornecedorEscolhidoNome || '',
+                  price: primary.price ?? sel.precoNoMomento ?? 0,
+                  isManualSelection: true,
+                  timestamp: sel.escolhidoEm || '',
+                  user: sel.escolhidoPor || { id: 'admin', nome: 'Administrador' },
+                  allocations: incomingAllocs,
+                };
                 changed = true;
               }
+            } else if (sel.ativo === false && existing && existing.isManualSelection !== false) {
+              currentManual[sel.productId] = {
+                supplierId: '',
+                isManualSelection: false,
+                timestamp: sel.escolhidoEm || new Date().toISOString(),
+                allocations: [],
+              };
+              changed = true;
             }
           });
           if (changed) {
@@ -364,6 +435,10 @@ export default function App() {
               prev.map((p) => {
                 const manual = currentManual[p.id];
                 if (manual && manual.isManualSelection) {
+                  const allocations =
+                    Array.isArray(manual.allocations) && manual.allocations.length > 0
+                      ? manual.allocations
+                      : p.fornecedoresSelecionados;
                   return {
                     ...p,
                     fornecedorEscolhidoId: manual.supplierId,
@@ -372,13 +447,15 @@ export default function App() {
                     manualSelectionPrice: manual.price ?? p.manualSelectionPrice,
                     manualSelectionTimestamp: manual.timestamp || p.manualSelectionTimestamp,
                     manualSelectionUser: manual.user || p.manualSelectionUser,
+                    fornecedoresSelecionados: allocations,
                   };
-                } else if (!manual && p.isManualSelection) {
+                } else if (manual && manual.isManualSelection === false) {
                   return {
                     ...p,
                     fornecedorEscolhidoId: '',
                     fornecedorEscolhidoNome: '',
                     isManualSelection: false,
+                    fornecedoresSelecionados: [],
                     manualSelectionPrice: undefined,
                     manualSelectionTimestamp: undefined,
                     manualSelectionUser: undefined,
@@ -401,15 +478,32 @@ export default function App() {
             const currentManual = getLocal<Record<string, any>>(STORAGE_KEYS.MANUAL_WINNERS, {});
             let changed = false;
             serverDb.dispute_selections.forEach((sel: any) => {
-              if (sel && sel.productId && sel.ativo && sel.fornecedorEscolhidoId) {
+              if (!sel || !sel.productId) return;
+              const incomingAllocs: SelectedSupplierAllocation[] | null =
+                Array.isArray(sel.fornecedoresSelecionados) && sel.fornecedoresSelecionados.length > 0
+                  ? sel.fornecedoresSelecionados
+                  : sel.ativo && sel.fornecedorEscolhidoId
+                  ? [
+                      {
+                        supplierId: sel.fornecedorEscolhidoId,
+                        supplierName: sel.fornecedorEscolhidoNome || '',
+                        price: sel.precoNoMomento || 0,
+                        escolhidoEm: sel.escolhidoEm || '',
+                        escolhidoPor: sel.escolhidoPor || { id: 'admin', nome: 'Administrador' },
+                      },
+                    ]
+                  : null;
+              if (sel.ativo && incomingAllocs && incomingAllocs.length > 0) {
                 if (!currentManual[sel.productId]) {
+                  const primary = incomingAllocs[0];
                   currentManual[sel.productId] = {
-                    supplierId: sel.fornecedorEscolhidoId,
-                    supplierName: sel.fornecedorEscolhidoNome || '',
-                    price: sel.precoNoMomento || 0,
+                    supplierId: primary.supplierId,
+                    supplierName: primary.supplierName || sel.fornecedorEscolhidoNome || '',
+                    price: primary.price ?? sel.precoNoMomento ?? 0,
                     isManualSelection: true,
                     timestamp: sel.escolhidoEm || '',
                     user: sel.escolhidoPor || { id: 'admin', nome: 'Administrador' },
+                    allocations: incomingAllocs,
                   };
                   changed = true;
                 }
@@ -418,16 +512,32 @@ export default function App() {
             if (changed) setLocal(STORAGE_KEYS.MANUAL_WINNERS, currentManual);
           }
           if (Array.isArray(serverDb.lists) && serverDb.lists.length > 0) {
-            setLists((prev) => (prev.length === 0 ? serverDb.lists : prev));
+            setLists((prev) => {
+              if (prev.length === 0) {
+                setLocal(STORAGE_KEYS.LISTS, serverDb.lists);
+                return serverDb.lists;
+              }
+              return prev;
+            });
           }
           if (Array.isArray(serverDb.suppliers) && serverDb.suppliers.length > 0) {
-            setSuppliers((prev) => (prev.length === 0 ? serverDb.suppliers : prev));
+            setSuppliers((prev) => {
+              if (prev.length === 0) {
+                setLocal(STORAGE_KEYS.SUPPLIERS, serverDb.suppliers);
+                return serverDb.suppliers;
+              }
+              return prev;
+            });
           }
           if (Array.isArray(serverDb.products) && serverDb.products.length > 0) {
             const manualWinnersMap = getLocal<Record<string, any>>(STORAGE_KEYS.MANUAL_WINNERS, {});
             const mergedProducts = serverDb.products.map((p: ProductItem) => {
               const manual = manualWinnersMap[p.id];
               if (manual && manual.isManualSelection) {
+                const allocations =
+                  Array.isArray(manual.allocations) && manual.allocations.length > 0
+                    ? manual.allocations
+                    : p.fornecedoresSelecionados;
                 return {
                   ...p,
                   fornecedorEscolhidoId: manual.supplierId,
@@ -436,14 +546,27 @@ export default function App() {
                   manualSelectionPrice: manual.price ?? p.manualSelectionPrice,
                   manualSelectionTimestamp: manual.timestamp || p.manualSelectionTimestamp,
                   manualSelectionUser: manual.user || p.manualSelectionUser,
+                  fornecedoresSelecionados: allocations,
                 };
               }
               return p;
             });
-            setProducts((prev) => (prev.length === 0 ? mergedProducts : prev));
+            setProducts((prev) => {
+              if (prev.length === 0) {
+                setLocal(STORAGE_KEYS.PRODUCTS, mergedProducts);
+                return mergedProducts;
+              }
+              return prev;
+            });
           }
           if (Array.isArray(serverDb.quotes) && serverDb.quotes.length > 0) {
-            setQuotes((prev) => (prev.length === 0 ? serverDb.quotes : prev));
+            setQuotes((prev) => {
+              if (prev.length === 0) {
+                setLocal(STORAGE_KEYS.QUOTES, serverDb.quotes);
+                return serverDb.quotes;
+              }
+              return prev;
+            });
           }
           if (Array.isArray(serverDb.users) && serverDb.users.length > 0) {
             setUsers((prev) => {
@@ -459,7 +582,13 @@ export default function App() {
             });
           }
           if (Array.isArray(serverDb.catalog) && serverDb.catalog.length > 0) {
-            setCatalog((prev) => (prev.length === 0 ? serverDb.catalog : prev));
+            setCatalog((prev) => {
+              if (prev.length === 0) {
+                setLocal(STORAGE_KEYS.CATALOG, serverDb.catalog);
+                return serverDb.catalog;
+              }
+              return prev;
+            });
           }
         }
       })
@@ -605,12 +734,15 @@ export default function App() {
   useEffect(() => {
     if (products.length === 0) return;
     let hasChanges = false;
+    const changedItems: ProductItem[] = [];
     const updated = products.map((p) => {
       if (!p.fotoUrl) {
         const resolved = resolveProductImage(p, catalog, products);
         if (resolved) {
           hasChanges = true;
-          return { ...p, fotoUrl: resolved };
+          const nextItem = { ...p, fotoUrl: resolved };
+          changedItems.push(nextItem);
+          return nextItem;
         }
       }
       return p;
@@ -622,7 +754,7 @@ export default function App() {
       fetch('/api/sync-batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ collectionName: 'products', items: updated }),
+        body: JSON.stringify({ collectionName: 'products', items: changedItems }),
       }).catch(() => {});
     }
   }, [catalog, products.length]);
@@ -989,30 +1121,315 @@ export default function App() {
     return counts;
   }, [currentListProducts]);
 
-  // Filtered products based on search, priority, and creator
+  // Purchased items for the active list (history)
+  const purchasedListProducts = useMemo(() => {
+    if (!activeList || !activeList.id) return [];
+    return products.filter((p) => p.listaId === activeList.id && p.status === 'comprado');
+  }, [products, activeList]);
+
+  // Filtered products based on search, priority, and creator (sorted alphabetically)
   const filteredProducts = useMemo(() => {
-    return currentListProducts.filter((p) => {
-      // Priority filter
-      if (selectedPriority !== 'total' && p.prioridade !== selectedPriority) {
-        return false;
-      }
-      // Creator filter
-      if (selectedUserId !== 'todos' && p.criadoPor?.id !== selectedUserId) {
-        return false;
-      }
-      // Search term
-      if (searchTerm.trim()) {
-        const term = searchTerm.toLowerCase();
-        const matchesName = p.nome.toLowerCase().includes(term);
-        const matchesBrand = p.marca?.toLowerCase().includes(term);
-        const matchesCreator = p.criadoPor?.nome?.toLowerCase().includes(term);
-        if (!matchesName && !matchesBrand && !matchesCreator) {
+    return currentListProducts
+      .filter((p) => {
+        // Priority filter
+        if (selectedPriority !== 'total' && p.prioridade !== selectedPriority) {
           return false;
         }
-      }
-      return true;
-    });
+        // Creator filter
+        if (selectedUserId !== 'todos' && p.criadoPor?.id !== selectedUserId) {
+          return false;
+        }
+        // Search term
+        if (searchTerm.trim()) {
+          const term = searchTerm.toLowerCase();
+          const matchesName = p.nome.toLowerCase().includes(term);
+          const matchesBrand = p.marca?.toLowerCase().includes(term);
+          const matchesCreator = p.criadoPor?.nome?.toLowerCase().includes(term);
+          if (!matchesName && !matchesBrand && !matchesCreator) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) =>
+        (a.nome || '').trim().localeCompare((b.nome || '').trim(), 'pt-BR', {
+          sensitivity: 'base',
+          numeric: true,
+        })
+      );
   }, [currentListProducts, selectedPriority, selectedUserId, searchTerm]);
+
+  // Reset multi-selection when switching lists
+  useEffect(() => {
+    setSelectedProductIds(new Set());
+    setRangeAnchorId(null);
+    setIsRangeMode(false);
+  }, [activeList?.id]);
+
+  // Keep selectedProductIds synced with active pending items in current list
+  useEffect(() => {
+    setSelectedProductIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(currentListProducts.map((p) => p.id));
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (validIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [currentListProducts]);
+
+  // Cleanup undo timer on unmount
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) {
+        clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
+
+  const visibleSelectedCount = useMemo(
+    () => filteredProducts.filter((p) => selectedProductIds.has(p.id)).length,
+    [filteredProducts, selectedProductIds]
+  );
+
+  const allVisibleSelected =
+    filteredProducts.length > 0 && visibleSelectedCount === filteredProducts.length;
+
+  const selectedPendingItems = useMemo(
+    () => currentListProducts.filter((p) => selectedProductIds.has(p.id)),
+    [currentListProducts, selectedProductIds]
+  );
+
+  const isSelectionMode = selectedPendingItems.length > 0 || isRangeMode;
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedProductIds(new Set());
+    setRangeAnchorId(null);
+    setIsRangeMode(false);
+  }, []);
+
+  const handleToggleSelectAllVisible = useCallback(() => {
+    if (filteredProducts.length === 0) return;
+    const visibleIds = filteredProducts.map((p) => p.id);
+    setSelectedProductIds((prev) => {
+      const next = new Set(prev);
+      const allSelected = visibleIds.every((id) => next.has(id));
+      if (allSelected) {
+        visibleIds.forEach((id) => next.delete(id));
+      } else {
+        visibleIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+    if (!allVisibleSelected && filteredProducts.length > 0) {
+      setRangeAnchorId(filteredProducts[filteredProducts.length - 1].id);
+    }
+    setIsRangeMode(false);
+  }, [filteredProducts, allVisibleSelected]);
+
+  const handleInvertVisibleSelection = useCallback(() => {
+    if (filteredProducts.length === 0) return;
+    setSelectedProductIds((prev) => {
+      const next = new Set(prev);
+      filteredProducts.forEach((p) => {
+        if (next.has(p.id)) {
+          next.delete(p.id);
+        } else {
+          next.add(p.id);
+        }
+      });
+      return next;
+    });
+    setIsRangeMode(false);
+  }, [filteredProducts]);
+
+  const applyRangeSelection = useCallback(
+    (fromId: string, toId: string) => {
+      const startIdx = filteredProducts.findIndex((p) => p.id === fromId);
+      const endIdx = filteredProducts.findIndex((p) => p.id === toId);
+      if (startIdx < 0 || endIdx < 0) return false;
+      const low = Math.min(startIdx, endIdx);
+      const high = Math.max(startIdx, endIdx);
+      setSelectedProductIds((prev) => {
+        const next = new Set(prev);
+        for (let i = low; i <= high; i++) {
+          next.add(filteredProducts[i].id);
+        }
+        return next;
+      });
+      setRangeAnchorId(toId);
+      return true;
+    },
+    [filteredProducts]
+  );
+
+  const handleCheckboxTap = useCallback(
+    (productId: string, shiftKey: boolean) => {
+      if (isRangeMode) {
+        if (!rangeAnchorId || !filteredProducts.some((p) => p.id === rangeAnchorId)) {
+          setSelectedProductIds((prev) => {
+            const next = new Set(prev);
+            next.add(productId);
+            return next;
+          });
+          setRangeAnchorId(productId);
+          return;
+        }
+        applyRangeSelection(rangeAnchorId, productId);
+        setIsRangeMode(false);
+        return;
+      }
+
+      if (shiftKey && rangeAnchorId && filteredProducts.some((p) => p.id === rangeAnchorId)) {
+        applyRangeSelection(rangeAnchorId, productId);
+        return;
+      }
+
+      setSelectedProductIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(productId)) {
+          next.delete(productId);
+          if (rangeAnchorId === productId) {
+            const remaining = Array.from(next);
+            setRangeAnchorId(remaining.length > 0 ? remaining[remaining.length - 1] : null);
+          }
+        } else {
+          next.add(productId);
+          setRangeAnchorId(productId);
+        }
+        return next;
+      });
+    },
+    [isRangeMode, rangeAnchorId, filteredProducts, applyRangeSelection]
+  );
+
+  // Refs for drag-select global listeners
+  const filteredProductsRef = useRef(filteredProducts);
+  filteredProductsRef.current = filteredProducts;
+  const handleCheckboxTapRef = useRef(handleCheckboxTap);
+  handleCheckboxTapRef.current = handleCheckboxTap;
+
+  const handleCheckboxPointerDown = useCallback(
+    (e: React.PointerEvent, productId: string, index: number) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      dragSelectRef.current = {
+        active: true,
+        hasDragged: false,
+        startId: productId,
+        startIndex: index,
+        lastIndex: index,
+        startY: e.clientY,
+        targetSelected: !selectedProductIds.has(productId),
+        shiftKey: e.shiftKey,
+      };
+    },
+    [selectedProductIds]
+  );
+
+  useEffect(() => {
+    const findIndexAtPoint = (clientX: number, clientY: number): number => {
+      const el = document.elementFromPoint(clientX, clientY);
+      const cardEl = el?.closest('[data-product-index]') as HTMLElement | null;
+      if (cardEl) {
+        const idx = parseInt(cardEl.getAttribute('data-product-index') || '', 10);
+        if (!isNaN(idx)) return idx;
+      }
+
+      const container = listScrollContainerRef.current;
+      if (!container) return -1;
+      const cards = container.querySelectorAll<HTMLElement>('[data-product-index]');
+      for (let i = 0; i < cards.length; i++) {
+        const rect = cards[i].getBoundingClientRect();
+        if (clientY >= rect.top - 6 && clientY <= rect.bottom + 6) {
+          const idx = parseInt(cards[i].getAttribute('data-product-index') || '', 10);
+          if (!isNaN(idx)) return idx;
+        }
+      }
+      return -1;
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const drag = dragSelectRef.current;
+      if (!drag || !drag.active) return;
+
+      const list = filteredProductsRef.current;
+      if (list.length === 0) return;
+
+      const movedEnough = Math.abs(e.clientY - drag.startY) > 6;
+      const hoveredIdx = findIndexAtPoint(e.clientX, e.clientY);
+
+      if (!drag.hasDragged) {
+        if (!movedEnough && (hoveredIdx < 0 || hoveredIdx === drag.startIndex)) {
+          return;
+        }
+        drag.hasDragged = true;
+        setIsRangeMode(false);
+        const startItem = list[drag.startIndex];
+        if (startItem) {
+          setSelectedProductIds((prev) => {
+            const next = new Set(prev);
+            if (drag.targetSelected) next.add(startItem.id);
+            else next.delete(startItem.id);
+            return next;
+          });
+        }
+      }
+
+      if (hoveredIdx >= 0 && hoveredIdx < list.length) {
+        const low = Math.min(drag.lastIndex, hoveredIdx);
+        const high = Math.max(drag.lastIndex, hoveredIdx);
+        setSelectedProductIds((prev) => {
+          const next = new Set(prev);
+          for (let i = low; i <= high; i++) {
+            const item = list[i];
+            if (item) {
+              if (drag.targetSelected) next.add(item.id);
+              else next.delete(item.id);
+            }
+          }
+          return next;
+        });
+        drag.lastIndex = hoveredIdx;
+        setRangeAnchorId(list[hoveredIdx].id);
+      }
+
+      // Auto-scroll list container when dragging near top or bottom edges
+      const container = listScrollContainerRef.current;
+      if (container) {
+        const rect = container.getBoundingClientRect();
+        if (e.clientY < rect.top + 48) {
+          container.scrollTop -= 12;
+        } else if (e.clientY > rect.bottom - 48) {
+          container.scrollTop += 12;
+        }
+      }
+    };
+
+    const handlePointerUp = () => {
+      const drag = dragSelectRef.current;
+      if (!drag || !drag.active) return;
+      dragSelectRef.current = null;
+      lastPointerHandledAtRef.current = Date.now();
+      if (!drag.hasDragged) {
+        handleCheckboxTapRef.current(drag.startId, drag.shiftKey);
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, []);
 
   // Total quotes badge count (sum of quoted items across lists)
   const totalQuotesCount = useMemo(() => {
@@ -1026,9 +1443,13 @@ export default function App() {
   // Handlers for Products
   const handleSaveProduct = async (
     productData: Omit<ProductItem, 'id' | 'criadoEm'> & { id?: string },
-    saveToCatalog?: boolean
+    saveToCatalog?: boolean,
+    pendingPhotoBlob?: Blob | null
   ) => {
-    const isEdit = !!productData.id;
+    const existingProd = productData.id ? products.find((p) => p.id === productData.id) : undefined;
+    const isEdit = !!existingProd;
+    const safeFotoUrl = isBlobImageUrl(productData.fotoUrl) ? '' : productData.fotoUrl;
+
     const finalProduct: ProductItem = {
       id: productData.id || `prod-${Date.now()}`,
       listaId: productData.listaId,
@@ -1039,14 +1460,40 @@ export default function App() {
       prioridade: productData.prioridade,
       criadoPor: productData.criadoPor,
       criadoEm: isEdit
-        ? products.find((p) => p.id === productData.id)?.criadoEm || new Date().toISOString()
+        ? existingProd?.criadoEm || new Date().toISOString()
         : new Date().toISOString(),
       status: productData.status,
       observacao: productData.observacao,
       codigoBarras: productData.codigoBarras,
-      fotoUrl: productData.fotoUrl,
-      fornecedorEscolhidoId: productData.fornecedorEscolhidoId,
+      fotoUrl: safeFotoUrl,
+      fornecedorEscolhidoId: existingProd?.fornecedorEscolhidoId ?? productData.fornecedorEscolhidoId,
+      fornecedorEscolhidoNome: existingProd?.fornecedorEscolhidoNome,
+      isManualSelection: existingProd?.isManualSelection,
+      manualSelectionTimestamp: existingProd?.manualSelectionTimestamp,
+      manualSelectionPrice: existingProd?.manualSelectionPrice,
+      manualSelectionUser: existingProd?.manualSelectionUser,
+      quantidadePedido: existingProd?.quantidadePedido,
+      fornecedoresSelecionados: existingProd?.fornecedoresSelecionados,
     };
+
+    // Se a foto antiga estava em produtos/ no Storage e foi removida ou trocada para outro caminho, apaga a antiga
+    if (existingProd?.fotoUrl && isFirebaseStorageUrl(existingProd.fotoUrl)) {
+      const oldPath = extractStoragePathFromUrl(existingProd.fotoUrl);
+      const newPath = extractStoragePathFromUrl(finalProduct.fotoUrl);
+      const isStillUsedInCatalog = catalog.some((c) => c.fotoUrl === existingProd.fotoUrl);
+      const isStillUsedElsewhere = products.some(
+        (p) => p.id !== finalProduct.id && p.fotoUrl === existingProd.fotoUrl
+      );
+      if (
+        oldPath &&
+        oldPath.startsWith('produtos/') &&
+        (!finalProduct.fotoUrl || (newPath && newPath !== oldPath)) &&
+        !isStillUsedInCatalog &&
+        !isStillUsedElsewhere
+      ) {
+        deleteImageFromStorage(existingProd.fotoUrl).catch(() => {});
+      }
+    }
 
     await saveDocument('products', STORAGE_KEYS.PRODUCTS, finalProduct);
     setProducts((prev) => {
@@ -1063,15 +1510,26 @@ export default function App() {
       const existingCatalogItem = catalog.find(
         (c) => c.nome.toLowerCase() === finalProduct.nome.toLowerCase()
       );
+      const catId = existingCatalogItem?.id || `cat-${Date.now()}`;
+      let catalogFotoUrl = finalProduct.fotoUrl;
+
+      if (pendingPhotoBlob) {
+        try {
+          catalogFotoUrl = await uploadImageBlobToStorage(`catalogo/${catId}.webp`, pendingPhotoBlob);
+        } catch {
+          catalogFotoUrl = finalProduct.fotoUrl;
+        }
+      }
+
       const catalogItem: CatalogProduct = {
-        id: existingCatalogItem?.id || `cat-${Date.now()}`,
+        id: catId,
         nome: finalProduct.nome,
         marcaPadrao: finalProduct.marca,
         unidadePadrao: finalProduct.unidade,
         fabricaSugerida: activeList.fabrica,
         prioridadePadrao: finalProduct.prioridade,
         codigoBarras: finalProduct.codigoBarras,
-        fotoUrl: finalProduct.fotoUrl,
+        fotoUrl: catalogFotoUrl,
       };
       await saveDocument('catalog', STORAGE_KEYS.CATALOG, catalogItem);
       setCatalog((prev) => {
@@ -1148,76 +1606,175 @@ export default function App() {
     }, 4000);
   };
 
-  const handleConfirmAllPurchased = async () => {
-    // Alvo da compra: se estiver filtrando por uma prioridade específica (fixo, novo, cotacao, urgente),
-    // afeta EXCLUSIVAMENTE os produtos dessa prioridade, mantendo os das outras prioridades na lista!
-    const targetProductsToBuy =
-      selectedPriority !== 'total'
-        ? (filteredProducts.length > 0
-            ? filteredProducts.filter((p) => p.prioridade === selectedPriority)
-            : currentListProducts.filter((p) => p.prioridade === selectedPriority))
-        : (filteredProducts.length > 0 ? filteredProducts : currentListProducts);
-
-    if (targetProductsToBuy.length === 0) return;
-
-    const targetIds = new Set(targetProductsToBuy.map((p) => p.id));
-
-    // 1. Marca como 'comprado' SOMENTE os produtos da prioridade filtrada
-    const updatedProducts = products.map((p) => {
-      if (targetIds.has(p.id)) {
-        return { ...p, status: 'comprado' as const };
+  const startUndoWindow = useCallback(
+    (action: 'removed' | 'purchased', items: ProductItem[]) => {
+      if (undoTimerRef.current) {
+        clearTimeout(undoTimerRef.current);
       }
-      return p;
+      const expiresAt = Date.now() + 10000;
+      setUndoBatchState({ action, items, expiresAt });
+      undoTimerRef.current = setTimeout(() => {
+        setUndoBatchState(null);
+        undoTimerRef.current = null;
+      }, 10000);
+    },
+    []
+  );
+
+  const ensureProductsInCatalog = useCallback(
+    async (itemsToEnsure: ProductItem[]) => {
+      if (itemsToEnsure.length === 0) return;
+      const workingCatalog = [...catalog];
+      const changedCatalogItems: CatalogProduct[] = [];
+
+      for (const prod of itemsToEnsure) {
+        const existingIdx = workingCatalog.findIndex(
+          (c) =>
+            c.nome.toLowerCase().trim() === prod.nome.toLowerCase().trim() ||
+            (prod.codigoBarras && c.codigoBarras && c.codigoBarras === prod.codigoBarras)
+        );
+        if (existingIdx < 0) {
+          const newCat: CatalogProduct = {
+            id: `cat-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            nome: prod.nome,
+            marcaPadrao: prod.marca || activeList.fabrica || '',
+            unidadePadrao: prod.unidade || 'UN',
+            fabricaSugerida: prod.marca || activeList.fabrica || '',
+            prioridadePadrao: prod.prioridade || 'cotacao',
+            codigoBarras: prod.codigoBarras,
+            fotoUrl: prod.fotoUrl,
+          };
+          workingCatalog.push(newCat);
+          changedCatalogItems.push(newCat);
+        } else {
+          const existing = workingCatalog[existingIdx];
+          const updatedCat: CatalogProduct = {
+            ...existing,
+            fotoUrl: prod.fotoUrl || existing.fotoUrl,
+            codigoBarras: prod.codigoBarras || existing.codigoBarras,
+            marcaPadrao: prod.marca || existing.marcaPadrao,
+            unidadePadrao: prod.unidade || existing.unidadePadrao,
+          };
+          if (
+            updatedCat.fotoUrl !== existing.fotoUrl ||
+            updatedCat.codigoBarras !== existing.codigoBarras ||
+            updatedCat.marcaPadrao !== existing.marcaPadrao ||
+            updatedCat.unidadePadrao !== existing.unidadePadrao
+          ) {
+            workingCatalog[existingIdx] = updatedCat;
+            changedCatalogItems.push(updatedCat);
+          }
+        }
+      }
+
+      if (changedCatalogItems.length > 0) {
+        setCatalog(workingCatalog);
+        await saveDocumentsBatch('catalog', STORAGE_KEYS.CATALOG, changedCatalogItems);
+      }
+    },
+    [catalog, activeList.fabrica]
+  );
+
+  const handleBatchMarkPurchased = async (itemsOverride?: ProductItem[]) => {
+    const targetItems = itemsOverride || selectedPendingItems;
+    if (targetItems.length === 0) return;
+
+    const originals = targetItems.map((p) => ({ ...p }));
+    const targetIds = new Set(targetItems.map((p) => p.id));
+    const purchasedItems: ProductItem[] = targetItems.map((p) => ({
+      ...p,
+      status: 'comprado' as const,
+    }));
+
+    setProducts((prev) =>
+      prev.map((p) => (targetIds.has(p.id) ? { ...p, status: 'comprado' as const } : p))
+    );
+    handleClearSelection();
+    setIsBatchRemoveConfirmOpen(false);
+
+    await saveDocumentsBatch('products', STORAGE_KEYS.PRODUCTS, purchasedItems);
+    await ensureProductsInCatalog(targetItems);
+    startUndoWindow('purchased', originals);
+  };
+
+  const handleBatchRemoveSelected = async () => {
+    const targetItems = selectedPendingItems;
+    if (targetItems.length === 0) return;
+
+    const originals = targetItems.map((p) => ({ ...p }));
+    const targetIdsList = targetItems.map((p) => p.id);
+    const targetIds = new Set(targetIdsList);
+    const remainingProducts = products.filter((p) => !targetIds.has(p.id));
+
+    setProducts(remainingProducts);
+    handleClearSelection();
+    setIsBatchRemoveConfirmOpen(false);
+
+    await removeDocumentsBatch('products', STORAGE_KEYS.PRODUCTS, targetIdsList);
+
+    // Apaga fotos do Storage pertencentes apenas aos produtos excluídos
+    for (const item of targetItems) {
+      if (item.fotoUrl && isFirebaseStorageUrl(item.fotoUrl)) {
+        const path = extractStoragePathFromUrl(item.fotoUrl);
+        const stillUsedInRemaining = remainingProducts.some((p) => p.fotoUrl === item.fotoUrl);
+        const stillUsedInCatalog = catalog.some((c) => c.fotoUrl === item.fotoUrl);
+        if (path && path.startsWith('produtos/') && !stillUsedInRemaining && !stillUsedInCatalog) {
+          deleteImageFromStorage(item.fotoUrl).catch(() => {});
+        }
+      }
+    }
+
+    startUndoWindow('removed', originals);
+  };
+
+  const handleUndoBatchAction = async () => {
+    if (!undoBatchState || undoBatchState.items.length === 0) return;
+    const itemsToRestore: ProductItem[] = undoBatchState.items.map((item) => ({
+      ...item,
+      status: 'pendente' as const,
+    }));
+
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoBatchState(null);
+
+    setProducts((prev) => {
+      const map = new Map(prev.map((p) => [p.id, p]));
+      itemsToRestore.forEach((item) => {
+        map.set(item.id, item);
+      });
+      return Array.from(map.values());
     });
 
-    for (const prod of targetProductsToBuy) {
-      await saveDocument('products', STORAGE_KEYS.PRODUCTS, { ...prod, status: 'comprado' });
-    }
-    setProducts(updatedProducts);
-
-    // 2. Garante que os produtos comprados estejam salvos no Catálogo
-    const updatedCatalog = [...catalog];
-    for (const prod of targetProductsToBuy) {
-      const existing = updatedCatalog.find(
-        (c) =>
-          c.nome.toLowerCase().trim() === prod.nome.toLowerCase().trim() ||
-          (prod.codigoBarras && c.codigoBarras && c.codigoBarras === prod.codigoBarras)
-      );
-      if (!existing) {
-        const newCat: CatalogProduct = {
-          id: `cat-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-          nome: prod.nome,
-          marcaPadrao: prod.marca || activeList.fabrica || '',
-          unidadePadrao: prod.unidade || 'UN',
-          fabricaSugerida: prod.marca || activeList.fabrica || '',
-          prioridadePadrao: prod.prioridade || 'cotacao',
-          codigoBarras: prod.codigoBarras,
-          fotoUrl: prod.fotoUrl,
-        };
-        await saveDocument('catalog', STORAGE_KEYS.CATALOG, newCat);
-        updatedCatalog.push(newCat);
-      }
-    }
-    setCatalog(updatedCatalog);
-    setSelectAllActive(false);
-
-    const priorityNames: Record<string, string> = {
-      fixo: 'Fixo',
-      novo: 'Novo',
-      cotacao: 'Cotação',
-      urgente: 'Urgente',
-    };
-    const priorityLabel =
-      selectedPriority !== 'total' && priorityNames[selectedPriority]
-        ? `da prioridade "${priorityNames[selectedPriority]}"`
-        : 'da lista';
-
+    await saveDocumentsBatch('products', STORAGE_KEYS.PRODUCTS, itemsToRestore);
     setPurchaseToastMessage(
-      `${targetProductsToBuy.length} ${targetProductsToBuy.length === 1 ? 'produto' : 'produtos'} ${priorityLabel} ${targetProductsToBuy.length === 1 ? 'marcado' : 'marcados'} como ${targetProductsToBuy.length === 1 ? 'comprado' : 'comprados'}!`
+      `${itemsToRestore.length} ${itemsToRestore.length === 1 ? 'item restaurado' : 'itens restaurados'} para a lista!`
     );
     setTimeout(() => {
       setPurchaseToastMessage(null);
-    }, 4000);
+    }, 3500);
+  };
+
+  const handleRestoreAllPurchased = async () => {
+    if (purchasedListProducts.length === 0) return;
+    const restored: ProductItem[] = purchasedListProducts.map((p) => ({
+      ...p,
+      status: 'pendente' as const,
+    }));
+    const restoredIds = new Set(restored.map((p) => p.id));
+    setProducts((prev) =>
+      prev.map((p) => (restoredIds.has(p.id) ? { ...p, status: 'pendente' as const } : p))
+    );
+    setIsPurchasedHistoryOpen(false);
+    await saveDocumentsBatch('products', STORAGE_KEYS.PRODUCTS, restored);
+    setPurchaseToastMessage(
+      `${restored.length} ${restored.length === 1 ? 'item reativado' : 'itens reativados'} na Lista de Compras.`
+    );
+    setTimeout(() => {
+      setPurchaseToastMessage(null);
+    }, 3500);
   };
 
   const handleUnmarkPurchased = async (id: string) => {
@@ -1236,17 +1793,118 @@ export default function App() {
   };
 
   const handleDeleteProduct = async (id: string) => {
+    const targetProd = products.find((p) => p.id === id);
+    const remainingProducts = products.filter((p) => p.id !== id);
+    setProducts(remainingProducts);
     await removeDocument('products', STORAGE_KEYS.PRODUCTS, id);
-    setProducts((prev) => prev.filter((p) => p.id !== id));
+
+    if (targetProd?.fotoUrl && isFirebaseStorageUrl(targetProd.fotoUrl)) {
+      const path = extractStoragePathFromUrl(targetProd.fotoUrl);
+      const stillUsedInRemaining = remainingProducts.some((p) => p.fotoUrl === targetProd.fotoUrl);
+      const stillUsedInCatalog = catalog.some((c) => c.fotoUrl === targetProd.fotoUrl);
+      if (path && path.startsWith('produtos/') && !stillUsedInRemaining && !stillUsedInCatalog) {
+        deleteImageFromStorage(targetProd.fotoUrl).catch(() => {});
+      }
+    }
   };
 
-  const handleSelectProductWinner = async (
+  const persistProductAllocations = async (
+    prod: ProductItem,
+    nextAllocations: SelectedSupplierAllocation[],
+    overrideOrderQty?: number
+  ): Promise<boolean> => {
+    const user = currentUser || {
+      id: 'admin',
+      nome: 'Administrador',
+    };
+    const now = new Date().toISOString();
+
+    const manualWinners = getLocal<Record<string, any>>(STORAGE_KEYS.MANUAL_WINNERS, {});
+    const previousManual = manualWinners[prod.id];
+
+    const hasSelections = nextAllocations.length > 0;
+    const primary = hasSelections ? nextAllocations[0] : null;
+
+    if (hasSelections && primary) {
+      manualWinners[prod.id] = {
+        supplierId: primary.supplierId,
+        supplierName: primary.supplierName || '',
+        price: primary.price || 0,
+        isManualSelection: true,
+        timestamp: now,
+        user: { id: user.id, nome: user.nome },
+        allocations: nextAllocations,
+      };
+    } else {
+      manualWinners[prod.id] = {
+        supplierId: '',
+        isManualSelection: false,
+        timestamp: now,
+        allocations: [],
+      };
+    }
+    setLocal(STORAGE_KEYS.MANUAL_WINNERS, manualWinners);
+
+    const updated: ProductItem = {
+      ...prod,
+      fornecedorEscolhidoId: primary ? primary.supplierId : '',
+      fornecedorEscolhidoNome: primary ? primary.supplierName || '' : '',
+      isManualSelection: hasSelections,
+      manualSelectionTimestamp: hasSelections ? now : undefined,
+      manualSelectionPrice: primary ? primary.price : undefined,
+      manualSelectionUser: hasSelections ? { id: user.id, nome: user.nome } : undefined,
+      fornecedoresSelecionados: nextAllocations,
+      ...(overrideOrderQty !== undefined ? { quantidadePedido: overrideOrderQty } : {}),
+    };
+
+    setProducts((prev) => {
+      const next = prev.map((p) => (p.id === prod.id ? updated : p));
+      productsRef.current = next;
+      setLocal(STORAGE_KEYS.PRODUCTS, next);
+      return next;
+    });
+
+    try {
+      await saveDocument('products', STORAGE_KEYS.PRODUCTS, updated);
+      await saveDocument('dispute_selections', STORAGE_KEYS.DISPUTE_SELECTIONS, {
+        id: prod.id,
+        productId: prod.id,
+        listaId: prod.listaId,
+        fornecedorEscolhidoId: primary ? primary.supplierId : '',
+        fornecedorEscolhidoNome: primary ? primary.supplierName || '' : '',
+        precoNoMomento: primary ? primary.price || 0 : 0,
+        fornecedoresSelecionados: nextAllocations,
+        escolhidoEm: now,
+        escolhidoPor: { id: user.id, nome: user.nome },
+        ativo: hasSelections,
+      });
+      return true;
+    } catch (err) {
+      console.error('Erro ao persistir seleções de fornecedores no banco:', err);
+      if (previousManual !== undefined) {
+        manualWinners[prod.id] = previousManual;
+      } else {
+        delete manualWinners[prod.id];
+      }
+      setLocal(STORAGE_KEYS.MANUAL_WINNERS, manualWinners);
+      setProducts((prev) => {
+        const next = prev.map((p) => (p.id === prod.id ? prod : p));
+        productsRef.current = next;
+        setLocal(STORAGE_KEYS.PRODUCTS, next);
+        return next;
+      });
+      return false;
+    }
+  };
+
+  const handleToggleSupplierSelection = async (
     productId: string,
     supplierId: string,
     price?: number,
-    supplierName?: string
+    supplierName?: string,
+    defaultQty?: number
   ): Promise<boolean> => {
-    const prod = products.find((p) => p.id === productId);
+    const prod = productsRef.current.find((p) => p.id === productId);
     if (!prod) return false;
 
     const user = currentUser || {
@@ -1255,122 +1913,140 @@ export default function App() {
     };
     const now = new Date().toISOString();
 
-    // 1. Atualiza registro no mapa persistente de escolhas manuais para proteção local e sincronização
-    const manualWinners = getLocal<
-      Record<
-        string,
-        {
-          supplierId: string;
-          supplierName?: string;
-          price?: number;
-          isManualSelection: boolean;
-          timestamp: string;
-          user: { id: string; nome: string };
+    const manualWinners = getLocal<Record<string, any>>(STORAGE_KEYS.MANUAL_WINNERS, {});
+    const currentAllocations = getProductManualAllocations(prod, manualWinners[productId]);
+    const exists = currentAllocations.some((a) => a.supplierId === supplierId);
+
+    let nextAllocations: SelectedSupplierAllocation[];
+    if (exists) {
+      nextAllocations = currentAllocations.filter((a) => a.supplierId !== supplierId);
+    } else {
+      const targetTotal = Math.max(0, Number(prod.quantidade) || 0);
+      const alreadyAssigned = currentAllocations.reduce(
+        (sum, a) => sum + (Number(a.quantidadeCompra) || 0),
+        0
+      );
+
+      let initialQty = 0;
+      if (currentAllocations.length === 0) {
+        if (prod.quantidadePedido !== undefined && prod.quantidadePedido !== null) {
+          initialQty = Math.max(0, Number(prod.quantidadePedido) || 0);
+        } else if (targetTotal > 0) {
+          initialQty = targetTotal;
+        } else {
+          initialQty = Math.max(1, Number(defaultQty) || 1);
         }
-      >
-    >(STORAGE_KEYS.MANUAL_WINNERS, {});
+      } else {
+        // Ao adicionar um 2º, 3º... fornecedor, sugere automaticamente o saldo restante (ou 0 se já atingido)
+        if (targetTotal > 0) {
+          initialQty = Math.max(0, targetTotal - alreadyAssigned);
+        } else {
+          initialQty = Math.max(1, Number(defaultQty) || 1);
+        }
+      }
 
-    manualWinners[productId] = {
-      supplierId,
-      supplierName: supplierName || '',
-      price: price || 0,
-      isManualSelection: true,
-      timestamp: now,
-      user: { id: user.id, nome: user.nome },
-    };
-    setLocal(STORAGE_KEYS.MANUAL_WINNERS, manualWinners);
-
-    const updated: ProductItem = {
-      ...prod,
-      fornecedorEscolhidoId: supplierId,
-      fornecedorEscolhidoNome: supplierName || '',
-      isManualSelection: true,
-      manualSelectionTimestamp: now,
-      manualSelectionPrice: price,
-      manualSelectionUser: { id: user.id, nome: user.nome },
-    };
-
-    try {
-      // 2. Salva no Firestore 'products' + LocalStorage + backend
-      await saveDocument('products', STORAGE_KEYS.PRODUCTS, updated);
-
-      // 3. Salva também na coleção dedicada 'dispute_selections' no Firestore para auditoria permanente
-      await saveDocument('dispute_selections', 'app_compras_dispute_selections', {
-        id: productId,
-        productId,
-        listaId: prod.listaId,
-        fornecedorEscolhidoId: supplierId,
-        fornecedorEscolhidoNome: supplierName || '',
-        precoNoMomento: price || 0,
-        escolhidoEm: now,
-        escolhidoPor: { id: user.id, nome: user.nome },
-        ativo: true,
-      });
-
-      // 4. Atualiza estado em memória
-      setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
-      return true;
-    } catch (err) {
-      console.error('Erro ao persistir escolha de vencedor no banco:', err);
-      // Reverte cache local caso falhe
-      delete manualWinners[productId];
-      setLocal(STORAGE_KEYS.MANUAL_WINNERS, manualWinners);
-      return false;
+      nextAllocations = [
+        ...currentAllocations,
+        {
+          supplierId,
+          supplierName: supplierName || '',
+          price: price || 0,
+          quantidadeCompra: initialQty,
+          escolhidoEm: now,
+          escolhidoPor: { id: user.id, nome: user.nome },
+        },
+      ];
     }
+
+    return persistProductAllocations(prod, nextAllocations);
   };
 
-  const handleUndoProductWinner = async (productId: string): Promise<boolean> => {
-    const prod = products.find((p) => p.id === productId);
+  const handleSelectProductWinner = async (
+    productId: string,
+    supplierId: string,
+    price?: number,
+    supplierName?: string
+  ): Promise<boolean> => {
+    return handleToggleSupplierSelection(productId, supplierId, price, supplierName);
+  };
+
+  const handleUndoProductWinner = async (
+    productId: string,
+    supplierId?: string
+  ): Promise<boolean> => {
+    const prod = productsRef.current.find((p) => p.id === productId);
     if (!prod) return false;
 
-    // 1. Remove do mapa local
     const manualWinners = getLocal<Record<string, any>>(STORAGE_KEYS.MANUAL_WINNERS, {});
-    delete manualWinners[productId];
-    setLocal(STORAGE_KEYS.MANUAL_WINNERS, manualWinners);
+    const currentAllocations = getProductManualAllocations(prod, manualWinners[productId]);
+    const nextAllocations = supplierId
+      ? currentAllocations.filter((a) => a.supplierId !== supplierId)
+      : [];
 
-    // 2. Prepara produto resetado
-    const updated: ProductItem = {
-      ...prod,
-      fornecedorEscolhidoId: '',
-      fornecedorEscolhidoNome: '',
-      isManualSelection: false,
-      manualSelectionTimestamp: undefined,
-      manualSelectionPrice: undefined,
-      manualSelectionUser: undefined,
-    };
+    return persistProductAllocations(prod, nextAllocations);
+  };
 
-    try {
-      // 3. Salva no Firestore 'products' + LocalStorage + backend
-      await saveDocument('products', STORAGE_KEYS.PRODUCTS, updated);
+  const handleUpdateSupplierAllocationQty = async (
+    productId: string,
+    supplierId: string,
+    quantity: number,
+    supplierMeta?: { supplierName?: string; price?: number }
+  ) => {
+    const prod = productsRef.current.find((p) => p.id === productId);
+    if (!prod) return;
+    const cleanQty = Math.max(0, isNaN(quantity) ? 0 : quantity);
 
-      // 4. Desativa na coleção 'dispute_selections'
-      await saveDocument('dispute_selections', 'app_compras_dispute_selections', {
-        id: productId,
-        productId,
-        listaId: prod.listaId,
-        fornecedorEscolhidoId: '',
-        escolhidoEm: new Date().toISOString(),
-        ativo: false,
+    const manualWinners = getLocal<Record<string, any>>(STORAGE_KEYS.MANUAL_WINNERS, {});
+    const currentAllocations = getProductManualAllocations(prod, manualWinners[productId]);
+    const idx = currentAllocations.findIndex((a) => a.supplierId === supplierId);
+
+    if (idx >= 0) {
+      const nextAllocations = currentAllocations.map((a) =>
+        a.supplierId === supplierId
+          ? {
+              ...a,
+              quantidadeCompra: cleanQty,
+              ...(supplierMeta?.supplierName ? { supplierName: supplierMeta.supplierName } : {}),
+              ...(supplierMeta?.price !== undefined ? { price: supplierMeta.price } : {}),
+            }
+          : a
+      );
+      await persistProductAllocations(
+        prod,
+        nextAllocations,
+        nextAllocations.length === 1 ? cleanQty : prod.quantidadePedido
+      );
+    } else {
+      // Vencedor automático (sem seleção manual prévia): preserva atualização de quantidadePedido
+      const updated: ProductItem = {
+        ...prod,
+        quantidadePedido: cleanQty,
+      };
+      setProducts((prev) => {
+        const next = prev.map((p) => (p.id === productId ? updated : p));
+        productsRef.current = next;
+        setLocal(STORAGE_KEYS.PRODUCTS, next);
+        return next;
       });
-
-      // 5. Atualiza estado em memória
-      setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
-      return true;
-    } catch (err) {
-      console.error('Erro ao desfazer escolha manual no banco:', err);
-      return false;
+      await saveDocument('products', STORAGE_KEYS.PRODUCTS, updated);
     }
   };
 
   const handleUpdateProductOrderQty = async (productId: string, quantity: number) => {
-    const prod = products.find((p) => p.id === productId);
+    const prod = productsRef.current.find((p) => p.id === productId);
     if (!prod) return;
+    const cleanQty = Math.max(0, quantity);
     const updated: ProductItem = {
       ...prod,
-      quantidadePedido: Math.max(0, quantity),
+      quantidadePedido: cleanQty,
     };
+    setProducts((prev) => {
+      const next = prev.map((p) => (p.id === productId ? updated : p));
+      productsRef.current = next;
+      setLocal(STORAGE_KEYS.PRODUCTS, next);
+      return next;
+    });
     await saveDocument('products', STORAGE_KEYS.PRODUCTS, updated);
-    setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
   };
 
   // Handlers to Clear Products and Cache
@@ -1667,7 +2343,9 @@ export default function App() {
 
   // Save/update item in permanent catalog
   const handleSaveToCatalog = async (item: Omit<CatalogProduct, 'id'> & { id?: string }) => {
-    const isEdit = !!item.id;
+    const existingCat = item.id ? catalog.find((c) => c.id === item.id) : undefined;
+    const safeFotoUrl = isBlobImageUrl(item.fotoUrl) ? '' : item.fotoUrl;
+
     const catItem: CatalogProduct = {
       id: item.id || `cat-${Date.now()}`,
       nome: capitalizeWords(item.nome.trim()),
@@ -1676,8 +2354,28 @@ export default function App() {
       fabricaSugerida: item.fabricaSugerida,
       prioridadePadrao: item.prioridadePadrao,
       codigoBarras: item.codigoBarras,
-      fotoUrl: item.fotoUrl,
+      fotoUrl: safeFotoUrl,
     };
+
+    // Remove foto antiga de catalogo/ do Storage se foi removida ou trocada para outro caminho
+    if (existingCat?.fotoUrl && isFirebaseStorageUrl(existingCat.fotoUrl)) {
+      const oldPath = extractStoragePathFromUrl(existingCat.fotoUrl);
+      const newPath = extractStoragePathFromUrl(catItem.fotoUrl);
+      const stillUsedInProducts = products.some((p) => p.fotoUrl === existingCat.fotoUrl);
+      const stillUsedInCatalog = catalog.some(
+        (c) => c.id !== catItem.id && c.fotoUrl === existingCat.fotoUrl
+      );
+      if (
+        oldPath &&
+        oldPath.startsWith('catalogo/') &&
+        (!catItem.fotoUrl || (newPath && newPath !== oldPath)) &&
+        !stillUsedInProducts &&
+        !stillUsedInCatalog
+      ) {
+        deleteImageFromStorage(existingCat.fotoUrl).catch(() => {});
+      }
+    }
+
     await saveDocument('catalog', STORAGE_KEYS.CATALOG, catItem);
     setCatalog((prev) => {
       const idx = prev.findIndex((c) => c.id === catItem.id);
@@ -1692,8 +2390,40 @@ export default function App() {
 
   // Delete item from permanent catalog
   const handleDeleteCatalogItem = async (catalogId: string) => {
+    const targetCat = catalog.find((c) => c.id === catalogId);
+    const remainingCatalog = catalog.filter((c) => c.id !== catalogId);
+    setCatalog(remainingCatalog);
     await removeDocument('catalog', STORAGE_KEYS.CATALOG, catalogId);
-    setCatalog((prev) => prev.filter((c) => c.id !== catalogId));
+
+    if (targetCat?.fotoUrl && isFirebaseStorageUrl(targetCat.fotoUrl)) {
+      const path = extractStoragePathFromUrl(targetCat.fotoUrl);
+      const stillUsedInProducts = products.some((p) => p.fotoUrl === targetCat.fotoUrl);
+      const stillUsedInCatalog = remainingCatalog.some((c) => c.fotoUrl === targetCat.fotoUrl);
+      if (path && path.startsWith('catalogo/') && !stillUsedInProducts && !stillUsedInCatalog) {
+        deleteImageFromStorage(targetCat.fotoUrl).catch(() => {});
+      }
+    }
+  };
+
+  // Update migrated photo URL (base64 -> Firebase Storage URL) preserving all existing item fields
+  const handleUpdateMigratedPhoto = async (
+    target: 'products' | 'catalog',
+    id: string,
+    fotoUrl: string
+  ) => {
+    if (target === 'products') {
+      const existing = products.find((p) => p.id === id);
+      if (!existing) return;
+      const updated: ProductItem = { ...existing, fotoUrl };
+      setProducts((prev) => prev.map((p) => (p.id === id ? updated : p)));
+      await saveDocument('products', STORAGE_KEYS.PRODUCTS, updated);
+    } else {
+      const existing = catalog.find((c) => c.id === id);
+      if (!existing) return;
+      const updated: CatalogProduct = { ...existing, fotoUrl };
+      setCatalog((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      await saveDocument('catalog', STORAGE_KEYS.CATALOG, updated);
+    }
   };
 
   // Batch import products from CSV
@@ -1907,7 +2637,6 @@ export default function App() {
                 selectedPriority={selectedPriority}
                 onSelectPriority={(p) => {
                   setSelectedPriority(p);
-                  setSelectAllActive(false);
                 }}
                 priorityCounts={priorityCounts}
                 users={users}
@@ -1915,14 +2644,20 @@ export default function App() {
                 onSelectUser={setSelectedUserId}
                 currentUserId={currentUser?.id || ''}
                 onScanBarcode={handleScanBarcode}
-                selectAllActive={selectAllActive}
-                onToggleSelectAll={() => setSelectAllActive(!selectAllActive)}
-                onConfirmAllPurchased={handleConfirmAllPurchased}
+                selectAllActive={allVisibleSelected}
+                visibleSelectedCount={visibleSelectedCount}
+                visibleCount={filteredProducts.length}
+                onToggleSelectAll={handleToggleSelectAllVisible}
               />
             </div>
 
             {/* Scrollable Products List Container - APENAS ESTA ÁREA ROLA */}
-            <div className="flex-1 overflow-y-auto overscroll-contain pb-36 sm:pb-40 w-full min-w-0">
+            <div
+              ref={listScrollContainerRef}
+              className={`flex-1 overflow-y-auto overscroll-contain w-full min-w-0 ${
+                isSelectionMode ? 'pb-48 sm:pb-52' : 'pb-36 sm:pb-40'
+              }`}
+            >
               {/* Product Cards or Empty State */}
               {lists.length === 0 ? (
                 <div className="px-4 py-16 text-center flex flex-col items-center justify-center">
@@ -1955,12 +2690,19 @@ export default function App() {
                 />
               ) : (
                 <div className="w-full px-3.5 sm:px-4 py-2 space-y-2">
-                  {filteredProducts.map((product) => (
+                  {filteredProducts.map((product, idx) => (
                     <ProductCard
                       key={product.id}
                       product={product}
+                      index={idx}
                       users={users}
-                      isSelected={selectAllActive}
+                      isSelected={selectedProductIds.has(product.id)}
+                      isRangeAnchor={isRangeMode && rangeAnchorId === product.id}
+                      onCheckboxPointerDown={handleCheckboxPointerDown}
+                      onCheckboxKeyToggle={(id, shift) => {
+                        if (Date.now() - lastPointerHandledAtRef.current < 350) return;
+                        handleCheckboxTap(id, shift);
+                      }}
                       onToggleStatus={handleToggleProductStatus}
                       onConfirmPurchase={handleConfirmPurchase}
                       onEdit={(prod) => {
@@ -1976,21 +2718,39 @@ export default function App() {
 
             </div>
 
-            {/* Floating Action Button (+) */}
-            <button
-              onClick={() => {
-                if (lists.length === 0) {
-                  setIsManageListsOpen(true);
-                } else {
-                  setEditingProduct(null);
-                  setIsProductModalOpen(true);
-                }
-              }}
-              className="absolute bottom-20 right-4 sm:right-6 z-30 w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-lg shadow-blue-600/30 transition-all hover:scale-105 active:scale-95 cursor-pointer"
-              title="Adicionar Novo Produto à Lista"
-            >
-              <Plus className="w-7 h-7" />
-            </button>
+            {/* Floating Action Button (+) - hidden while batch selection bar is open */}
+            {!isSelectionMode && (
+              <button
+                onClick={() => {
+                  if (lists.length === 0) {
+                    setIsManageListsOpen(true);
+                  } else {
+                    setEditingProduct(null);
+                    setIsProductModalOpen(true);
+                  }
+                }}
+                className="absolute bottom-20 right-4 sm:right-6 z-30 w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-lg shadow-blue-600/30 transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                title="Adicionar Novo Produto à Lista"
+              >
+                <Plus className="w-7 h-7" />
+              </button>
+            )}
+
+            {/* Fixed Multi-Selection Action Bar */}
+            {isSelectionMode && (
+              <BatchSelectionBar
+                selectedCount={selectedPendingItems.length}
+                visibleCount={filteredProducts.length}
+                isRangeMode={isRangeMode}
+                hasRangeAnchor={Boolean(
+                  rangeAnchorId && filteredProducts.some((p) => p.id === rangeAnchorId)
+                )}
+                onToggleRangeMode={() => setIsRangeMode((prev) => !prev)}
+                onInvertSelection={handleInvertVisibleSelection}
+                onRequestRemove={() => setIsBatchRemoveConfirmOpen(true)}
+                onCancelSelection={handleClearSelection}
+              />
+            )}
           </div>
         )}
 
@@ -2013,8 +2773,8 @@ export default function App() {
                 setActivePortalSupplier(supplier);
                 setActivePortalList(list);
               }}
-              onOpenPrintModal={(quote, supplier, list) => {
-                setActivePrintQuote({ quote, supplier, list });
+              onOpenPrintModal={(quote, supplier, list, isOrder) => {
+                setActivePrintQuote({ quote, supplier, list, isOrder });
               }}
               onOpenNewSupplier={() => {
                 setAdminInitialTab('fornecedores');
@@ -2023,6 +2783,8 @@ export default function App() {
               }}
               onEditSupplier={handleOpenEditSupplier}
               onSelectWinner={handleSelectProductWinner}
+              onToggleSupplierSelection={handleToggleSupplierSelection}
+              onUpdateSupplierAllocationQty={handleUpdateSupplierAllocationQty}
               onUndoWinnerChoice={handleUndoProductWinner}
               onRefreshQuotes={handleRefreshQuotes}
               onUpdateProductOrderQty={handleUpdateProductOrderQty}
@@ -2047,6 +2809,7 @@ export default function App() {
               setEditingProduct(null);
             }}
             onSave={handleSaveProduct}
+            onSaveToCatalog={handleSaveToCatalog}
             productToEdit={editingProduct}
             activeList={activeList}
             users={users}
@@ -2116,6 +2879,7 @@ export default function App() {
             onSaveCatalogItem={handleSaveToCatalog}
             onDeleteCatalogItem={handleDeleteCatalogItem}
             onOpenClearCache={() => setIsClearCacheOpen(true)}
+            onUpdateMigratedPhoto={handleUpdateMigratedPhoto}
           />
         )}
 
@@ -2182,6 +2946,7 @@ export default function App() {
             supplier={activePrintQuote.supplier}
             list={activePrintQuote.list}
             products={products}
+            isOrder={activePrintQuote.isOrder}
           />
         )}
 
@@ -2200,6 +2965,43 @@ export default function App() {
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             <span className="flex-1 text-slate-100">{purchaseToastMessage}</span>
           </div>
+        )}
+
+        {/* Modal de Confirmação de Remoção em Lote */}
+        <BatchRemoveConfirmModal
+          isOpen={isBatchRemoveConfirmOpen}
+          selectedCount={selectedPendingItems.length}
+          remainingCount={Math.max(0, currentListProducts.length - selectedPendingItems.length)}
+          onConfirmRemove={handleBatchRemoveSelected}
+          onConfirmMoveToPurchased={() => handleBatchMarkPurchased()}
+          onCancel={() => setIsBatchRemoveConfirmOpen(false)}
+        />
+
+        {/* Modal de Histórico de Comprados */}
+        <PurchasedHistoryModal
+          isOpen={isPurchasedHistoryOpen}
+          onClose={() => setIsPurchasedHistoryOpen(false)}
+          purchasedProducts={purchasedListProducts}
+          onRestoreProduct={handleUnmarkPurchased}
+          onRestoreAll={handleRestoreAllPurchased}
+          listName={activeList.fabrica || activeList.nome}
+        />
+
+        {/* Snackbar de Desfazer (10 segundos) */}
+        {undoBatchState && (
+          <BatchUndoSnackbar
+            action={undoBatchState.action}
+            count={undoBatchState.items.length}
+            expiresAt={undoBatchState.expiresAt}
+            onUndo={handleUndoBatchAction}
+            onDismiss={() => {
+              if (undoTimerRef.current) {
+                clearTimeout(undoTimerRef.current);
+                undoTimerRef.current = null;
+              }
+              setUndoBatchState(null);
+            }}
+          />
         )}
 
         {/* Notificação Toast de Troca de Usuário */}

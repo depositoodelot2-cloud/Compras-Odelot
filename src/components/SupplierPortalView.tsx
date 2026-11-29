@@ -641,8 +641,16 @@ export const SupplierPortalView: React.FC<SupplierPortalViewProps> = ({
                 return (
                   <div
                     key={p.id}
-                    className="p-3 sm:p-4 bg-white rounded-2xl border border-slate-200/90 shadow-2xs space-y-2.5"
+                    className="relative p-3 sm:p-4 bg-white rounded-2xl border border-slate-200/90 shadow-2xs space-y-2.5"
                   >
+                    {/* Numeração sequencial discreta no canto superior esquerdo */}
+                    <span
+                      className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200/90 ring-2 ring-white text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
+                      aria-hidden="true"
+                    >
+                      {idx + 1}
+                    </span>
+
                     {/* Top: Product Image + Info + Subtotal */}
                     <div className="flex items-start gap-3">
                       {/* Lugar para Imagem do Produto */}
@@ -840,22 +848,6 @@ export const SupplierPortalView: React.FC<SupplierPortalViewProps> = ({
                           placeholder=""
                           data-portal-nav={`${idx}-2`}
                           value={itemResp.ma || ''}
-                          onFocus={(e) => {
-                            const target = e.currentTarget;
-                            setTimeout(() => {
-                              try {
-                                target.select();
-                              } catch {}
-                            }, 50);
-                          }}
-                          onClick={(e) => {
-                            const target = e.currentTarget;
-                            setTimeout(() => {
-                              try {
-                                target.select();
-                              } catch {}
-                            }, 50);
-                          }}
                           onKeyDown={(e) => handleInputKeyDown(e, idx, 2)}
                           onChange={(e) =>
                             handleFieldChange(p.id, 'ma', e.target.value)
@@ -874,22 +866,6 @@ export const SupplierPortalView: React.FC<SupplierPortalViewProps> = ({
                           placeholder=""
                           data-portal-nav={`${idx}-3`}
                           value={itemResp.observacao || ''}
-                          onFocus={(e) => {
-                            const target = e.currentTarget;
-                            setTimeout(() => {
-                              try {
-                                target.select();
-                              } catch {}
-                            }, 50);
-                          }}
-                          onClick={(e) => {
-                            const target = e.currentTarget;
-                            setTimeout(() => {
-                              try {
-                                target.select();
-                              } catch {}
-                            }, 50);
-                          }}
                           onKeyDown={(e) => handleInputKeyDown(e, idx, 3)}
                           onChange={(e) =>
                             handleFieldChange(p.id, 'observacao', e.target.value)

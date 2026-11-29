@@ -1,4 +1,10 @@
-import { Priority, SupplierQuote, QuoteItemResponse, ProductItem } from './types';
+import {
+  Priority,
+  SupplierQuote,
+  QuoteItemResponse,
+  ProductItem,
+  SelectedSupplierAllocation,
+} from './types';
 
 export function formatCurrency(value: number): string {
   return new Intl.NumberFormat('pt-BR', {
@@ -530,8 +536,8 @@ export function mergeQuoteItems(
           : Number(existing.quantidade) > 0
           ? existing.quantidade
           : 1;
-      const finalMa = (val?.ma || '').trim() || (existing.ma || '').trim() || '';
-      const finalObs = (val?.observacao || '').trim() || (existing.observacao || '').trim() || '';
+      const finalMa = val?.ma !== undefined ? val.ma : (existing.ma || '');
+      const finalObs = val?.observacao !== undefined ? val.observacao : (existing.observacao || '');
 
       merged[key] = {
         ...existing,
@@ -544,4 +550,78 @@ export function mergeQuoteItems(
     }
   }
   return merged;
+}
+
+/**
+ * Normaliza as seleções manuais de fornecedores para um produto,
+ * mantendo compatibilidade total com seleções antigas de fornecedor único
+ * e suportando múltiplos fornecedores com quantidades atribuídas.
+ */
+export function getProductManualAllocations(
+  product?: ProductItem | null,
+  localManual?: any
+): SelectedSupplierAllocation[] {
+  if (!product) return [];
+
+  // Se o mapa local explícito marcou explicitamente que foi limpo (isManualSelection === false), respeita
+  if (localManual && localManual.isManualSelection === false && Array.isArray(localManual.allocations) && localManual.allocations.length === 0) {
+    return [];
+  }
+
+  const dedupe = (list: SelectedSupplierAllocation[]): SelectedSupplierAllocation[] => {
+    const seen = new Set<string>();
+    const out: SelectedSupplierAllocation[] = [];
+    for (const item of list) {
+      if (!item || !item.supplierId || seen.has(item.supplierId)) continue;
+      seen.add(item.supplierId);
+      out.push({
+        ...item,
+        quantidadeCompra:
+          item.quantidadeCompra !== undefined && item.quantidadeCompra !== null
+            ? Math.max(0, Number(item.quantidadeCompra) || 0)
+            : undefined,
+      });
+    }
+    return out;
+  };
+
+  if (Array.isArray(product.fornecedoresSelecionados)) {
+    if (product.fornecedoresSelecionados.length > 0) {
+      return dedupe(product.fornecedoresSelecionados);
+    }
+    if (localManual?.isManualSelection && Array.isArray(localManual.allocations) && localManual.allocations.length > 0) {
+      return dedupe(localManual.allocations);
+    }
+    if (!product.isManualSelection && !localManual?.isManualSelection) {
+      return [];
+    }
+  }
+
+  if (localManual?.isManualSelection && Array.isArray(localManual.allocations) && localManual.allocations.length > 0) {
+    return dedupe(localManual.allocations);
+  }
+
+  // Fallback legado (produto com apenas fornecedorEscolhidoId)
+  const legacySupplierId =
+    (product.isManualSelection ? product.fornecedorEscolhidoId : undefined) ||
+    (localManual?.isManualSelection ? localManual.supplierId : undefined) ||
+    (product.fornecedorEscolhidoId && product.fornecedorEscolhidoId.trim() ? product.fornecedorEscolhidoId : undefined);
+
+  if (legacySupplierId) {
+    return [
+      {
+        supplierId: legacySupplierId,
+        supplierName: product.fornecedorEscolhidoNome || localManual?.supplierName || '',
+        price: product.manualSelectionPrice ?? localManual?.price,
+        quantidadeCompra:
+          product.quantidadePedido !== undefined && product.quantidadePedido !== null
+            ? Math.max(0, Number(product.quantidadePedido) || 0)
+            : undefined,
+        escolhidoEm: product.manualSelectionTimestamp || localManual?.timestamp,
+        escolhidoPor: product.manualSelectionUser || localManual?.user,
+      },
+    ];
+  }
+
+  return [];
 }

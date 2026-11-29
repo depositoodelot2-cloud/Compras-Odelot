@@ -1,0 +1,30 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAuthorizedUser() {
+      return request.auth != null;
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null
+        && request.resource.size <= 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /produtos/{fileName} {
+      allow read: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidImageUpload();
+      allow delete: if isAuthorizedUser();
+    }
+
+    match /catalogo/{fileName} {
+      allow read: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidImageUpload();
+      allow delete: if isAuthorizedUser();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

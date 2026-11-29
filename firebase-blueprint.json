@@ -40,7 +40,8 @@
         "observacao": { "type": "string" },
         "codigoBarras": { "type": "string" },
         "fotoUrl": { "type": "string" },
-        "fornecedorEscolhidoId": { "type": "string" }
+        "fornecedorEscolhidoId": { "type": "string" },
+        "fornecedoresSelecionados": { "type": "array" }
       },
       "required": ["id", "listaId", "nome", "quantidade", "prioridade", "criadoEm", "status"]
     },

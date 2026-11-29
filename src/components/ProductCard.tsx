@@ -18,25 +18,33 @@ import { ImageZoomModal } from './ImageZoomModal';
 
 interface ProductCardProps {
   product: ProductItem;
+  index?: number;
   onToggleStatus: (id: string) => void;
   onConfirmPurchase?: (product: ProductItem) => void;
   onRequestConfirmPurchase?: (product: ProductItem) => void;
   onEdit: (product: ProductItem) => void;
   onDelete: (id: string) => void;
   isSelected?: boolean;
+  isRangeAnchor?: boolean;
   onToggleSelect?: (id: string) => void;
+  onCheckboxPointerDown?: (e: React.PointerEvent, productId: string, index: number) => void;
+  onCheckboxKeyToggle?: (productId: string, shiftKey: boolean) => void;
   users?: UserProfile[];
 }
 
 export const ProductCard: React.FC<ProductCardProps> = ({
   product,
+  index = 0,
   onToggleStatus,
   onConfirmPurchase,
   onRequestConfirmPurchase,
   onEdit,
   onDelete,
   isSelected,
+  isRangeAnchor,
   onToggleSelect,
+  onCheckboxPointerDown,
+  onCheckboxKeyToggle,
   users,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -151,22 +159,54 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   return (
     <div
       ref={cardRef}
+      data-product-index={index}
+      data-product-id={product.id}
       className={`w-full relative bg-white rounded-xl border transition-all py-2 px-3 sm:py-2.5 sm:px-3.5 flex items-center gap-2.5 sm:gap-3 shadow-2xs hover:shadow-xs ${
         isPurchased
           ? 'bg-slate-50/75 border-slate-200 opacity-80'
+          : isSelected
+          ? 'bg-emerald-50/35 border-emerald-500 ring-2 ring-emerald-500/70'
           : 'border-slate-200/90 hover:border-blue-300'
-      } ${isSelected || showConfirmInline ? 'ring-2 ring-emerald-500/70 border-emerald-500' : ''} ${
+      } ${isRangeAnchor ? 'ring-2 ring-blue-500 border-blue-500' : ''} ${
+        showConfirmInline && !isSelected ? 'ring-2 ring-emerald-500/70 border-emerald-500' : ''
+      } ${
         menuOpen ? 'z-30' : 'z-0'
       }`}
     >
-      {/* 1. Left Checkbox + Botão de confirmação na frente */}
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Numeração sequencial discreta no canto superior esquerdo */}
+      <span
+        className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200/90 ring-2 ring-white text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
+        aria-hidden="true"
+      >
+        {index + 1}
+      </span>
+
+      {/* 1. Left Checkbox (supports tap, Shift/Intervalo & vertical drag-select) + Botão de confirmação inline (via menu) */}
+      <div
+        data-product-checkbox-id={product.id}
+        className="flex items-center gap-2 shrink-0 touch-none select-none py-1.5 -my-1.5 pl-1 -ml-1 pr-1"
+        onPointerDown={(e) => {
+          if (!isPurchased && onCheckboxPointerDown) {
+            e.stopPropagation();
+            onCheckboxPointerDown(e, product.id, index);
+          }
+        }}
+      >
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             if (isPurchased) {
               onToggleStatus(product.id);
+              return;
+            }
+            if (onCheckboxPointerDown) {
+              // Keyboard activation (Enter / Space) has e.detail === 0
+              if (e.detail === 0) {
+                onCheckboxKeyToggle?.(product.id, e.shiftKey);
+              }
+            } else if (onToggleSelect) {
+              onToggleSelect(product.id);
             } else {
               setShowConfirmInline(!showConfirmInline);
             }
@@ -176,7 +216,14 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               ? 'bg-emerald-600 border-emerald-600 text-white shadow-2xs'
               : 'border-slate-300 hover:border-emerald-500 hover:bg-emerald-50/50 bg-white text-transparent'
           }`}
-          title={isPurchased ? 'Comprado' : 'Marcar como comprado'}
+          title={
+            isPurchased
+              ? 'Comprado'
+              : isSelected
+              ? 'Desmarcar item'
+              : 'Selecionar item (arraste verticalmente para marcar vários)'
+          }
+          aria-pressed={!!isSelected}
         >
           <Check className="w-3.5 h-3.5 stroke-[3]" />
         </button>

@@ -31,15 +31,23 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
-  ZoomIn
+  ZoomIn,
+  AlertCircle,
+  Loader2
 } from 'lucide-react';
 import { UserProfile, Supplier, PurchaseList, ProductItem, CatalogProduct, Priority } from '../types';
 import { USER_AVATAR_COLORS, getUserColorHex, capitalizeWords } from '../utils';
 import { CameraModal } from './CameraModal';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { ImageZoomModal } from './ImageZoomModal';
-import { compressImage } from '../utils/imageUtils';
-import { syncAllLocalToFirestore } from '../firebase';
+import { compressImageToBlob } from '../utils/imageUtils';
+import {
+  syncAllLocalToFirestore,
+  uploadImageBlobToStorage,
+  translateStorageError,
+  isBase64ImageUrl,
+  isBlobImageUrl,
+} from '../firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 interface AdminModalProps {
@@ -67,9 +75,14 @@ interface AdminModalProps {
     prioridade?: Priority,
     targetListId?: string
   ) => void;
-  onSaveCatalogItem?: (item: Omit<CatalogProduct, 'id'> & { id?: string }) => void;
+  onSaveCatalogItem?: (item: Omit<CatalogProduct, 'id'> & { id?: string }) => void | Promise<void>;
   onDeleteCatalogItem?: (id: string) => void;
   onOpenClearCache?: () => void;
+  onUpdateMigratedPhoto?: (
+    target: 'products' | 'catalog',
+    id: string,
+    fotoUrl: string
+  ) => void | Promise<void>;
 }
 
 type AdminTab = 'usuarios' | 'fornecedores' | 'planilhas' | 'catalogo';
@@ -97,6 +110,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   onAddFromCatalog,
   onSaveCatalogItem,
   onDeleteCatalogItem,
+  onUpdateMigratedPhoto,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>(initialTab || 'usuarios');
   const [showNewUserForm, setShowNewUserForm] = useState(false);
@@ -148,6 +162,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [catalogUnidade, setCatalogUnidade] = useState('UN');
   const [catalogPrioridade, setCatalogPrioridade] = useState<Priority>('cotacao');
   const [catalogFotoUrl, setCatalogFotoUrl] = useState('');
+  const [catalogPendingPhotoBlob, setCatalogPendingPhotoBlob] = useState<Blob | null>(null);
+  const [isProcessingCatalogPhoto, setIsProcessingCatalogPhoto] = useState(false);
+  const [isUploadingCatalogPhoto, setIsUploadingCatalogPhoto] = useState(false);
+  const [catalogPhotoError, setCatalogPhotoError] = useState<string | null>(null);
+  const draftCatalogIdRef = useRef<string>('');
+  const catalogPreviewObjectUrlRef = useRef<string | null>(null);
   const [isCatalogCameraOpen, setIsCatalogCameraOpen] = useState(false);
   const [isCatalogBarcodeScannerOpen, setIsCatalogBarcodeScannerOpen] = useState(false);
   const [isSearchBarcodeScannerOpen, setIsSearchBarcodeScannerOpen] = useState(false);
@@ -155,6 +175,21 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [catalogMenuUpwards, setCatalogMenuUpwards] = useState(false);
   const [addedCatalogIds, setAddedCatalogIds] = useState<Record<string, boolean>>({});
   const [zoomedCatalogProduct, setZoomedCatalogProduct] = useState<CatalogProduct | null>(null);
+
+  const revokeCatalogPreviewUrl = () => {
+    if (catalogPreviewObjectUrlRef.current && catalogPreviewObjectUrlRef.current.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(catalogPreviewObjectUrlRef.current);
+      } catch {}
+    }
+    catalogPreviewObjectUrlRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      revokeCatalogPreviewUrl();
+    };
+  }, []);
 
   // Listas disponíveis e controle de dropdown ao clicar no botão (+) do card de produto
   const availableLists = lists && lists.length > 0 ? lists : activeList ? [activeList] : [];
@@ -185,6 +220,165 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     message: string;
   } | null>(null);
   const [copiedRules, setCopiedRules] = useState(false);
+  const [migrationState, setMigrationState] = useState<{
+    running: boolean;
+    current: number;
+    total: number;
+    migratedProducts: number;
+    migratedCatalog: number;
+    failedCount: number;
+    currentItemName: string;
+    errorMessage: string | null;
+    completedMessage: string | null;
+  }>({
+    running: false,
+    current: 0,
+    total: 0,
+    migratedProducts: 0,
+    migratedCatalog: 0,
+    failedCount: 0,
+    currentItemName: '',
+    errorMessage: null,
+    completedMessage: null,
+  });
+
+  const legacyBase64Products = (products || []).filter((p) => isBase64ImageUrl(p.fotoUrl));
+  const legacyBase64Catalog = (catalog || []).filter((c) => isBase64ImageUrl(c.fotoUrl));
+  const totalLegacyPhotos = legacyBase64Products.length + legacyBase64Catalog.length;
+
+  const handleMigrateLegacyPhotos = async () => {
+    if (migrationState.running) return;
+    const productsToMigrate = (products || []).filter((p) => isBase64ImageUrl(p.fotoUrl));
+    const catalogToMigrate = (catalog || []).filter((c) => isBase64ImageUrl(c.fotoUrl));
+    const total = productsToMigrate.length + catalogToMigrate.length;
+
+    if (total === 0) {
+      setMigrationState({
+        running: false,
+        current: 0,
+        total: 0,
+        migratedProducts: 0,
+        migratedCatalog: 0,
+        failedCount: 0,
+        currentItemName: '',
+        errorMessage: null,
+        completedMessage: 'Todas as fotos já estão no Firebase Storage (nenhuma foto em base64 encontrada).',
+      });
+      return;
+    }
+
+    setMigrationState({
+      running: true,
+      current: 0,
+      total,
+      migratedProducts: 0,
+      migratedCatalog: 0,
+      failedCount: 0,
+      currentItemName: '',
+      errorMessage: null,
+      completedMessage: null,
+    });
+
+    let current = 0;
+    let migratedProducts = 0;
+    let migratedCatalog = 0;
+    let failedCount = 0;
+    let fatalError: string | null = null;
+
+    for (const prod of productsToMigrate) {
+      current++;
+      setMigrationState((prev) => ({
+        ...prev,
+        current,
+        currentItemName: prod.nome,
+      }));
+      let previewToRevoke: string | null = null;
+      try {
+        const compressed = await compressImageToBlob(prod.fotoUrl as string, 800, 800, 0.7);
+        previewToRevoke = compressed.previewUrl;
+        const downloadUrl = await uploadImageBlobToStorage(`produtos/${prod.id}.webp`, compressed.blob);
+        if (onUpdateMigratedPhoto) {
+          await onUpdateMigratedPhoto('products', prod.id, downloadUrl);
+        }
+        migratedProducts++;
+      } catch (err: any) {
+        failedCount++;
+        const code = String(err?.code || '').toLowerCase();
+        if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
+          fatalError = translateStorageError(err);
+          break;
+        }
+        console.warn(`Falha ao migrar foto do produto ${prod.nome}:`, err);
+      } finally {
+        if (previewToRevoke && previewToRevoke.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(previewToRevoke);
+          } catch {}
+        }
+      }
+      setMigrationState((prev) => ({
+        ...prev,
+        migratedProducts,
+        failedCount,
+      }));
+    }
+
+    if (!fatalError) {
+      for (const cat of catalogToMigrate) {
+        current++;
+        setMigrationState((prev) => ({
+          ...prev,
+          current,
+          currentItemName: `${cat.nome} (Catálogo)`,
+        }));
+        let previewToRevoke: string | null = null;
+        try {
+          const compressed = await compressImageToBlob(cat.fotoUrl as string, 800, 800, 0.7);
+          previewToRevoke = compressed.previewUrl;
+          const downloadUrl = await uploadImageBlobToStorage(`catalogo/${cat.id}.webp`, compressed.blob);
+          if (onUpdateMigratedPhoto) {
+            await onUpdateMigratedPhoto('catalog', cat.id, downloadUrl);
+          }
+          migratedCatalog++;
+        } catch (err: any) {
+          failedCount++;
+          const code = String(err?.code || '').toLowerCase();
+          if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
+            fatalError = translateStorageError(err);
+            break;
+          }
+          console.warn(`Falha ao migrar foto do catálogo ${cat.nome}:`, err);
+        } finally {
+          if (previewToRevoke && previewToRevoke.startsWith('blob:')) {
+            try {
+              URL.revokeObjectURL(previewToRevoke);
+            } catch {}
+          }
+        }
+        setMigrationState((prev) => ({
+          ...prev,
+          migratedCatalog,
+          failedCount,
+        }));
+      }
+    }
+
+    setMigrationState({
+      running: false,
+      current,
+      total,
+      migratedProducts,
+      migratedCatalog,
+      failedCount,
+      currentItemName: '',
+      errorMessage: fatalError,
+      completedMessage: fatalError
+        ? null
+        : `Migração concluída: ${migratedProducts} foto(s) de produtos e ${migratedCatalog} do catálogo enviadas ao Firebase Storage${
+            failedCount > 0 ? ` (${failedCount} com erro)` : ''
+          }.`,
+    });
+  };
 
   const handleForceSyncFirebase = async () => {
     setIsSyncingFirebase(true);
@@ -489,37 +683,9 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     }
   };
 
-  const getPriorityStyle = (prioridade: Priority = 'cotacao') => {
-    switch (prioridade) {
-      case 'cotacao':
-        return {
-          label: 'COTAÇÃO',
-          className: 'border border-amber-300 bg-amber-50/90 text-amber-800',
-        };
-      case 'fixo':
-        return {
-          label: 'FIXO',
-          className: 'border border-blue-300 bg-blue-50/90 text-blue-800',
-        };
-      case 'novo':
-        return {
-          label: 'NOVO',
-          className: 'border border-emerald-300 bg-emerald-50/90 text-emerald-800',
-        };
-      case 'urgente':
-        return {
-          label: 'URGENTE',
-          className: 'border border-rose-300 bg-rose-50/90 text-rose-800',
-        };
-      default:
-        return {
-          label: 'COTAÇÃO',
-          className: 'border border-amber-300 bg-amber-50/90 text-amber-800',
-        };
-    }
-  };
-
   const handleOpenNewCatalog = () => {
+    revokeCatalogPreviewUrl();
+    draftCatalogIdRef.current = `cat-${Date.now()}`;
     setEditingCatalogItem(null);
     setCatalogNome('');
     setCatalogCodigoBarras('');
@@ -527,10 +693,16 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     setCatalogUnidade('UN');
     setCatalogPrioridade('cotacao');
     setCatalogFotoUrl('');
+    setCatalogPendingPhotoBlob(null);
+    setCatalogPhotoError(null);
+    setIsProcessingCatalogPhoto(false);
+    setIsUploadingCatalogPhoto(false);
     setShowCatalogForm(true);
   };
 
   const handleOpenEditCatalog = (item: CatalogProduct) => {
+    revokeCatalogPreviewUrl();
+    draftCatalogIdRef.current = item.id;
     setEditingCatalogItem(item);
     setCatalogNome(item.nome);
     setCatalogCodigoBarras(item.codigoBarras || '');
@@ -538,29 +710,53 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     setCatalogUnidade(item.unidadePadrao || 'UN');
     setCatalogPrioridade(item.prioridadePadrao || 'cotacao');
     setCatalogFotoUrl(item.fotoUrl || '');
+    setCatalogPendingPhotoBlob(null);
+    setCatalogPhotoError(null);
+    setIsProcessingCatalogPhoto(false);
+    setIsUploadingCatalogPhoto(false);
     setShowCatalogForm(true);
   };
 
-  const handleSaveCatalogSubmit = (e: React.FormEvent) => {
+  const handleSaveCatalogSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!catalogNome.trim()) return;
+    if (!catalogNome.trim() || isUploadingCatalogPhoto || isProcessingCatalogPhoto) return;
 
     const savedName = capitalizeWords(catalogNome.trim());
     const wasEdit = !!editingCatalogItem;
+    const itemId = editingCatalogItem?.id || draftCatalogIdRef.current || `cat-${Date.now()}`;
+    let finalFotoUrl = catalogFotoUrl;
+
+    setCatalogPhotoError(null);
+
+    if (catalogPendingPhotoBlob) {
+      setIsUploadingCatalogPhoto(true);
+      try {
+        finalFotoUrl = await uploadImageBlobToStorage(`catalogo/${itemId}.webp`, catalogPendingPhotoBlob);
+      } catch (err: any) {
+        setCatalogPhotoError(translateStorageError(err));
+        setIsUploadingCatalogPhoto(false);
+        return;
+      }
+      setIsUploadingCatalogPhoto(false);
+    }
+
+    const safeFotoUrl = isBlobImageUrl(finalFotoUrl) ? '' : (finalFotoUrl || '');
 
     if (onSaveCatalogItem) {
-      onSaveCatalogItem({
-        id: editingCatalogItem ? editingCatalogItem.id : undefined,
+      await onSaveCatalogItem({
+        id: itemId,
         nome: savedName,
         marcaPadrao: catalogMarca.trim() || activeList?.fabrica || 'Geral',
         unidadePadrao: catalogUnidade,
         fabricaSugerida: catalogMarca.trim() || activeList?.fabrica || 'Geral',
         prioridadePadrao: catalogPrioridade,
-        fotoUrl: catalogFotoUrl,
+        fotoUrl: safeFotoUrl,
         codigoBarras: catalogCodigoBarras.trim() || undefined,
       });
     }
 
+    revokeCatalogPreviewUrl();
+    setCatalogPendingPhotoBlob(null);
     setEditingCatalogItem(null);
     setShowCatalogForm(false);
     setCatalogNome('');
@@ -1513,6 +1709,82 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 </div>
               )}
 
+              {/* Migração de Fotos Antigas (Base64 -> Firebase Storage) */}
+              <div className="p-4 bg-blue-50/70 rounded-2xl border border-blue-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h4 className="text-xs font-black text-blue-950 uppercase flex items-center gap-1.5">
+                    <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Fotos no Firebase Storage</span>
+                  </h4>
+                  <span className="text-[10px] font-bold px-2 py-0.5 bg-blue-100 text-blue-800 rounded-full">
+                    {totalLegacyPhotos > 0
+                      ? `${totalLegacyPhotos} foto(s) em base64 pendente(s)`
+                      : 'Tudo migrado'}
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-blue-900/80 leading-relaxed">
+                  Converta fotos antigas salvas em base64 ({legacyBase64Products.length} produtos e {legacyBase64Catalog.length} itens do catálogo) para arquivos otimizados WebP no Firebase Storage.
+                </p>
+
+                {migrationState.running && migrationState.total > 0 && (
+                  <div className="space-y-1.5 pt-0.5">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-blue-800">
+                      <span className="truncate pr-2">
+                        Migrando: {migrationState.currentItemName || '...'}
+                      </span>
+                      <span className="shrink-0 font-mono">
+                        {migrationState.current}/{migrationState.total} (
+                        {Math.round((migrationState.current / migrationState.total) * 100)}%)
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-blue-200 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-blue-600 transition-all duration-200"
+                        style={{
+                          width: `${Math.min(100, Math.round((migrationState.current / migrationState.total) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {migrationState.errorMessage && (
+                  <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-[11px] text-rose-800 font-medium">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span className="flex-1 leading-snug">{migrationState.errorMessage}</span>
+                  </div>
+                )}
+
+                {migrationState.completedMessage && (
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2 text-[11px] text-emerald-800 font-semibold">
+                    <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span className="flex-1 leading-snug">{migrationState.completedMessage}</span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleMigrateLegacyPhotos}
+                  disabled={migrationState.running}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                >
+                  {migrationState.running ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>
+                        Migrando fotos antigas ({migrationState.current}/{migrationState.total})...
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Migrar fotos antigas</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
               <div className="p-4 bg-emerald-50/80 rounded-2xl border border-emerald-200">
                 <h4 className="text-xs font-black text-emerald-900 uppercase mb-1">
                   Exportar Lista Atual ({activeList?.nome || 'Lista Atual'})
@@ -1599,16 +1871,33 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     value={catalogSearch}
                     onChange={(e) => setCatalogSearch(e.target.value)}
                     placeholder="Buscar na base de produtos..."
-                    className="w-full pl-9 pr-10 py-2 bg-slate-100 focus:bg-white rounded-2xl text-xs font-semibold border border-transparent focus:border-blue-400 outline-hidden transition-all placeholder:text-slate-400"
+                    className={`w-full pl-9 ${catalogSearch ? 'pr-16' : 'pr-10'} py-2 bg-slate-100 focus:bg-white rounded-2xl text-xs font-semibold border border-transparent focus:border-blue-400 outline-hidden transition-all placeholder:text-slate-400`}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setIsSearchBarcodeScannerOpen(true)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-blue-600 p-1 rounded-lg transition-colors cursor-pointer"
-                    title="Buscar por Código de Barras com a Câmera"
-                  >
-                    <ScanBarcode className="w-4 h-4" />
-                  </button>
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setIsSearchBarcodeScannerOpen(true)}
+                      className="text-slate-400 hover:text-blue-600 p-1 rounded-lg transition-colors cursor-pointer"
+                      title="Buscar por Código de Barras com a Câmera"
+                    >
+                      <ScanBarcode className="w-4 h-4" />
+                    </button>
+                    {catalogSearch && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          const input = e.currentTarget.closest('.relative')?.querySelector('input');
+                          setCatalogSearch('');
+                          input?.focus();
+                        }}
+                        className="text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 p-1 rounded-full transition-colors cursor-pointer"
+                        title="Limpar busca"
+                        aria-label="Limpar busca"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -1640,7 +1929,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               </div>
 
               {/* Product Cards identical to Lista de Compras and image.png */}
-              <div className="space-y-1.5">
+              <div className="space-y-2 pl-1.5 pt-1">
                 {catalog
                   .filter((c) => {
                     const q = catalogSearch.toLowerCase().trim();
@@ -1652,9 +1941,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       (c.codigoBarras && c.codigoBarras.toLowerCase().includes(q))
                     );
                   })
-                  .map((item) => {
+                  .map((item, idx) => {
                     const isAdded = !!addedCatalogIds[item.id];
-                    const pStyle = getPriorityStyle(item.prioridadePadrao || 'cotacao');
 
                     // Identifica se este produto do catálogo está presente em alguma lista ativa (pendente de compra)
                     const matchingProducts = products.filter((p) => {
@@ -1686,296 +1974,279 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     return (
                       <div
                         key={item.id}
-                        className={`relative bg-white rounded-xl border transition-all py-2.5 px-3 sm:px-3.5 flex items-center gap-3 shadow-2xs hover:shadow-xs ${
+                        className={`relative bg-white rounded-xl border transition-all py-2.5 px-3 sm:px-3.5 flex flex-col gap-2 shadow-2xs hover:shadow-xs ${
                           isAdded
                             ? 'border-emerald-300 bg-emerald-50/20'
                             : 'border-slate-200/90 hover:border-blue-300'
                         }`}
                       >
-                        {/* 1. Thumbnail / Photo square matching image */}
-                        <div
-                          onClick={() => {
-                            if (item.fotoUrl) {
-                              setZoomedCatalogProduct(item);
-                            }
-                          }}
-                          className={`w-10 h-10 sm:w-11 sm:h-11 rounded-lg border-2 border-dashed border-slate-300 flex flex-col items-center justify-center shrink-0 overflow-hidden relative group transition-colors ${
-                            item.fotoUrl
-                              ? 'cursor-zoom-in hover:border-blue-400 bg-slate-50'
-                              : 'bg-slate-50/50'
-                          }`}
-                          title={
-                            item.fotoUrl
-                              ? 'Clique na foto para visualizar (1x)'
-                              : 'Sem foto cadastrada'
-                          }
+                        {/* Numeração sequencial discreta no canto superior esquerdo */}
+                        <span
+                          className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200/90 ring-2 ring-white text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
+                          aria-hidden="true"
                         >
-                          {item.fotoUrl ? (
-                            <>
-                              <img
-                                src={item.fotoUrl}
-                                alt={item.nome}
-                                className="w-full h-full object-cover rounded-lg group-hover:scale-105 transition-transform"
-                              />
-                              <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-lg">
-                                <ZoomIn className="w-3.5 h-3.5 text-white drop-shadow-sm" />
-                              </div>
-                            </>
-                          ) : (
-                            <>
-                              <Camera className="w-4 h-4 text-slate-400 stroke-[1.8]" />
-                              <span className="text-[9px] font-semibold text-slate-400 leading-none mt-0.5">
-                                Foto
-                              </span>
-                            </>
-                          )}
-                        </div>
+                          {idx + 1}
+                        </span>
 
-                        {/* 2. Center Content - clean, optimized layout with clear product name view */}
-                        <div
-                          className="min-w-0 flex-1 cursor-pointer"
+                        {/* 1. Nome do produto iniciando no início e indo até o final do card */}
+                        <h3
                           onClick={() => handleOpenEditCatalog(item)}
+                          className="w-full font-extrabold text-[13px] sm:text-sm leading-snug tracking-tight hover:text-blue-700 transition-colors text-slate-900 cursor-pointer break-words"
                           title="Clique para editar este item na base permanente"
                         >
-                          {/* Linha 1: Nome do produto com tipografia nítida e destacada */}
-                          <h3
-                            className="font-extrabold text-[13px] sm:text-sm leading-tight tracking-tight truncate hover:text-blue-700 transition-colors text-slate-900"
-                            title={item.nome}
-                          >
-                            {item.nome}
-                          </h3>
+                          {item.nome}
+                        </h3>
 
-                          {/* Linha 2: Nome da lista na linha abaixo do nome do produto (quando estiver em alguma lista) */}
-                          {inListNames.length > 0 && (
-                            <div className="flex items-center gap-1 mt-0.5 mb-1 flex-wrap">
-                              <span
-                                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10.5px] font-bold bg-blue-50/90 text-blue-700 border border-blue-200/80 leading-none shadow-2xs max-w-full"
-                                title={`Presente na lista: ${inListNames.join(', ')}`}
-                              >
-                                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
-                                <span className="text-slate-500 font-semibold text-[10px]">
-                                  {inListNames.length > 1 ? 'Listas:' : 'Lista:'}
-                                </span>
-                                <span className="font-extrabold text-blue-900 truncate">
-                                  {inListNames.join(', ')}
-                                </span>
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Linha 3: Prioridade + Usuário + Quantidade + Código de Barras */}
-                          <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                            {/* Nome da Prioridade */}
-                            <span
-                              className={`px-1.5 py-0.5 rounded-md font-bold text-[10px] uppercase tracking-wide leading-none ${pStyle.className}`}
-                            >
-                              {pStyle.label}
-                            </span>
-
-                            {/* Círculo com inicial do usuário */}
-                            <span
-                              style={{
-                                borderColor: getUserColorHex(currentUser?.cor),
-                                color: getUserColorHex(currentUser?.cor),
-                                backgroundColor: `${getUserColorHex(currentUser?.cor)}15`,
+                        {/* 2. Linha inferior: Imagem + Badges à esquerda e botões (+) / opções à direita */}
+                        <div className="flex items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            {/* Thumbnail / Photo square */}
+                            <div
+                              onClick={() => {
+                                if (item.fotoUrl) {
+                                  setZoomedCatalogProduct(item);
+                                }
                               }}
-                              className="w-4.5 h-4.5 rounded-full border-[1.5px] font-black text-[9.5px] flex items-center justify-center shrink-0 leading-none shadow-2xs select-none"
-                              title={`Perfil: ${currentUser?.nome || 'Admin'}`}
+                              className={`w-10 h-10 sm:w-11 sm:h-11 rounded-lg border-2 border-dashed border-slate-300 flex flex-col items-center justify-center shrink-0 overflow-hidden relative group transition-colors ${
+                                item.fotoUrl
+                                  ? 'cursor-zoom-in hover:border-blue-400 bg-slate-50'
+                                  : 'bg-slate-50/50'
+                              }`}
+                              title={
+                                item.fotoUrl
+                                  ? 'Clique na foto para visualizar (1x)'
+                                  : 'Sem foto cadastrada'
+                              }
                             >
-                              {(currentUser?.avatar || currentUser?.nome?.charAt(0) || 'A').toUpperCase()}
-                            </span>
+                              {item.fotoUrl ? (
+                                <>
+                                  <img
+                                    src={item.fotoUrl}
+                                    alt={item.nome}
+                                    className="w-full h-full object-cover rounded-lg group-hover:scale-105 transition-transform"
+                                  />
+                                  <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-lg">
+                                    <ZoomIn className="w-3.5 h-3.5 text-white drop-shadow-sm" />
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <Camera className="w-4 h-4 text-slate-400 stroke-[1.8]" />
+                                  <span className="text-[9px] font-semibold text-slate-400 leading-none mt-0.5">
+                                    Foto
+                                  </span>
+                                </>
+                              )}
+                            </div>
 
-                            {/* Número da quantidade em azul */}
-                            <span className="text-blue-600 font-extrabold text-xs sm:text-sm leading-none">
-                              {(() => {
-                                const parsedQty = parseFloat(item.unidadePadrao);
-                                return !isNaN(parsedQty) && parsedQty > 0 ? parsedQty : 1;
-                              })()}
-                            </span>
+                            {/* Badges de lista e código de barras ao lado da imagem */}
+                            <div
+                              className="min-w-0 flex-1 cursor-pointer flex flex-col gap-1"
+                              onClick={() => handleOpenEditCatalog(item)}
+                              title="Clique para editar este item na base permanente"
+                            >
+                              {inListNames.length > 0 && (
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  <span
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10.5px] font-bold bg-blue-50/90 text-blue-700 border border-blue-200/80 leading-none shadow-2xs max-w-full"
+                                    title={`Presente na lista: ${inListNames.join(', ')}`}
+                                  >
+                                    <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
+                                    <span className="text-slate-500 font-semibold text-[10px]">
+                                      {inListNames.length > 1 ? 'Listas:' : 'Lista:'}
+                                    </span>
+                                    <span className="font-extrabold text-blue-900 truncate">
+                                      {inListNames.join(', ')}
+                                    </span>
+                                  </span>
+                                </div>
+                              )}
 
-                            {/* Código de barras após a quantidade quando presente */}
-                            {item.codigoBarras && item.codigoBarras.trim() && (
-                              <span
-                                className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 hover:bg-slate-200/80 px-1.5 py-0.5 rounded-md border border-slate-200/80 leading-none transition-colors"
-                                title={`Código de Barras: ${item.codigoBarras}`}
-                              >
-                                <ScanBarcode className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span>{item.codigoBarras}</span>
-                              </span>
-                            )}
+                              {item.codigoBarras && item.codigoBarras.trim() && (
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span
+                                    className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 hover:bg-slate-200/80 px-1.5 py-0.5 rounded-md border border-slate-200/80 leading-none transition-colors"
+                                    title={`Código de Barras: ${item.codigoBarras}`}
+                                  >
+                                    <ScanBarcode className="w-3 h-3 text-slate-400 shrink-0" />
+                                    <span>{item.codigoBarras}</span>
+                                  </span>
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        </div>
 
-                        {/* 3. Action Buttons: (+) Button with Dropdown of Lists + 3-dots */}
-                        <div className="relative shrink-0 flex items-center gap-1">
-                          {/* Botão com o sinal de mais (+) que abre dropdown com as listas existentes */}
-                          <div className="relative">
+                          {/* 3. Action Buttons: (+) Button with Dropdown of Lists + 3-dots */}
+                          <div className="relative shrink-0 flex items-center gap-1">
+                            {/* Botão com o sinal de mais (+) que abre dropdown com as listas existentes */}
+                            <div className="relative">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveCatalogMenuId(null);
+                                  if (addToListDropdownItemId === item.id) {
+                                    setAddToListDropdownItemId(null);
+                                  } else {
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    setAddToListUpwards(window.innerHeight - rect.bottom < 250);
+                                    setAddToListDropdownItemId(item.id);
+                                  }
+                                }}
+                                className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all cursor-pointer shadow-2xs active:scale-95 ${
+                                  isAdded
+                                    ? 'bg-emerald-600 text-white shadow-emerald-500/20'
+                                    : addToListDropdownItemId === item.id
+                                    ? 'bg-blue-600 text-white ring-2 ring-blue-300 shadow-md'
+                                    : 'bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white border border-blue-200/80 hover:border-blue-600'
+                                }`}
+                                title={
+                                  isAdded
+                                    ? `Adicionado à ${addedListFeedback[item.id] || 'lista'}!`
+                                    : `Escolher em qual lista incluir "${item.nome}"`
+                                }
+                              >
+                                {isAdded ? (
+                                  <Check className="w-4 h-4 stroke-[3]" />
+                                ) : (
+                                  <Plus className="w-4 h-4 stroke-[2.8]" />
+                                )}
+                              </button>
+
+                              {/* Dropdown com os nomes das listas existentes */}
+                              {addToListDropdownItemId === item.id && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className={`absolute right-0 z-50 w-56 sm:w-64 bg-white rounded-2xl shadow-2xl border border-slate-200 py-1.5 animate-in fade-in zoom-in-95 duration-150 ${
+                                    addToListUpwards
+                                      ? 'bottom-full mb-1.5 origin-bottom-right'
+                                      : 'top-full mt-1.5 origin-top-right'
+                                  }`}
+                                >
+                                  <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 rounded-t-2xl">
+                                    <div className="flex items-center gap-1.5">
+                                      <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600" />
+                                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700">
+                                        Incluir na Lista:
+                                      </span>
+                                    </div>
+                                    <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-md border border-blue-200/60">
+                                      {availableLists.length} {availableLists.length === 1 ? 'lista' : 'listas'}
+                                    </span>
+                                  </div>
+
+                                  <div className="p-1 max-h-52 overflow-y-auto space-y-0.5">
+                                    {availableLists.length === 0 ? (
+                                      <div className="p-3 text-center text-xs text-slate-400">
+                                        Nenhuma lista cadastrada no momento
+                                      </div>
+                                    ) : (
+                                      availableLists.map((l) => {
+                                        const isProductInThisList = matchingProducts.some((p) => p.listaId === l.id);
+                                        const listTitle = l.fabrica || l.nome || 'Lista';
+                                        return (
+                                          <button
+                                            key={l.id}
+                                            type="button"
+                                            onClick={() => {
+                                              handleAddToList(item, l);
+                                              setAddToListDropdownItemId(null);
+                                            }}
+                                            className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer group hover:bg-blue-50/80 text-slate-700 hover:text-blue-900 border border-transparent hover:border-blue-100"
+                                          >
+                                            <div className="flex items-center gap-2 min-w-0">
+                                              <div className="w-2 h-2 rounded-full bg-slate-300 group-hover:bg-blue-500 shrink-0" />
+                                              <span className="truncate">{listTitle}</span>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                              {isProductInThisList && (
+                                                <span className="text-[9.5px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                                                  Na lista
+                                                </span>
+                                              )}
+                                              <Plus className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 shrink-0" />
+                                            </div>
+                                          </button>
+                                        );
+                                      })
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* 3-dots menu button */}
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setActiveCatalogMenuId(null);
-                                if (addToListDropdownItemId === item.id) {
-                                  setAddToListDropdownItemId(null);
+                                setAddToListDropdownItemId(null);
+                                if (activeCatalogMenuId === item.id) {
+                                  setActiveCatalogMenuId(null);
                                 } else {
                                   const rect = e.currentTarget.getBoundingClientRect();
-                                  setAddToListUpwards(window.innerHeight - rect.bottom < 250);
-                                  setAddToListDropdownItemId(item.id);
+                                  setCatalogMenuUpwards(window.innerHeight - rect.bottom < 200);
+                                  setActiveCatalogMenuId(item.id);
                                 }
                               }}
-                              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all cursor-pointer shadow-2xs active:scale-95 ${
-                                isAdded
-                                  ? 'bg-emerald-600 text-white shadow-emerald-500/20'
-                                  : addToListDropdownItemId === item.id
-                                  ? 'bg-blue-600 text-white ring-2 ring-blue-300 shadow-md'
-                                  : 'bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white border border-blue-200/80 hover:border-blue-600'
-                              }`}
-                              title={
-                                isAdded
-                                  ? `Adicionado à ${addedListFeedback[item.id] || 'lista'}!`
-                                  : `Escolher em qual lista incluir "${item.nome}"`
-                              }
+                              className="w-8 h-8 rounded-xl hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                              title="Opções do item"
                             >
-                              {isAdded ? (
-                                <Check className="w-4 h-4 stroke-[3]" />
-                              ) : (
-                                <Plus className="w-4 h-4 stroke-[2.8]" />
-                              )}
+                              <MoreVertical className="w-4 h-4" />
                             </button>
 
-                            {/* Dropdown com os nomes das listas existentes */}
-                            {addToListDropdownItemId === item.id && (
+                            {/* Dropdown Options */}
+                            {activeCatalogMenuId === item.id && (
                               <div
-                                onClick={(e) => e.stopPropagation()}
-                                className={`absolute right-0 z-50 w-56 sm:w-64 bg-white rounded-2xl shadow-2xl border border-slate-200 py-1.5 animate-in fade-in zoom-in-95 duration-150 ${
-                                  addToListUpwards
-                                    ? 'bottom-full mb-1.5 origin-bottom-right'
-                                    : 'top-full mt-1.5 origin-top-right'
+                                className={`absolute right-0 z-50 w-48 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 animate-in fade-in zoom-in-95 duration-150 max-h-[min(260px,75vh)] overflow-y-auto ${
+                                  catalogMenuUpwards
+                                    ? 'bottom-full mb-1 origin-bottom-right'
+                                    : 'top-full mt-1 origin-top-right'
                                 }`}
                               >
-                                <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 rounded-t-2xl">
-                                  <div className="flex items-center gap-1.5">
-                                    <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600" />
-                                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700">
-                                      Incluir na Lista:
-                                    </span>
-                                  </div>
-                                  <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-md border border-blue-200/60">
-                                    {availableLists.length} {availableLists.length === 1 ? 'lista' : 'listas'}
-                                  </span>
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveCatalogMenuId(null);
+                                    handleQuickAdd(item);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 flex items-center gap-2 transition-colors cursor-pointer"
+                                >
+                                  <Plus className="w-3.5 h-3.5 text-blue-600" />
+                                  <span>Adicionar à {activeList?.fabrica || 'Lista'}</span>
+                                </button>
 
-                                <div className="p-1 max-h-52 overflow-y-auto space-y-0.5">
-                                  {availableLists.length === 0 ? (
-                                    <div className="p-3 text-center text-xs text-slate-400">
-                                      Nenhuma lista cadastrada no momento
-                                    </div>
-                                  ) : (
-                                    availableLists.map((l) => {
-                                      const isProductInThisList = matchingProducts.some((p) => p.listaId === l.id);
-                                      const listTitle = l.fabrica || l.nome || 'Lista';
-                                      return (
-                                        <button
-                                          key={l.id}
-                                          type="button"
-                                          onClick={() => {
-                                            handleAddToList(item, l);
-                                            setAddToListDropdownItemId(null);
-                                          }}
-                                          className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer group hover:bg-blue-50/80 text-slate-700 hover:text-blue-900 border border-transparent hover:border-blue-100"
-                                        >
-                                          <div className="flex items-center gap-2 min-w-0">
-                                            <div className="w-2 h-2 rounded-full bg-slate-300 group-hover:bg-blue-500 shrink-0" />
-                                            <span className="truncate">{listTitle}</span>
-                                          </div>
-                                          <div className="flex items-center gap-1.5 shrink-0">
-                                            {isProductInThisList && (
-                                              <span className="text-[9.5px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
-                                                Na lista
-                                              </span>
-                                            )}
-                                            <Plus className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 shrink-0" />
-                                          </div>
-                                        </button>
-                                      );
-                                    })
-                                  )}
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveCatalogMenuId(null);
+                                    handleOpenEditCatalog(item);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5 text-slate-500" />
+                                  <span>Editar Item na Base</span>
+                                </button>
+
+                                {onDeleteCatalogItem && (
+                                  <>
+                                    <div className="border-t border-slate-100 my-1"></div>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActiveCatalogMenuId(null);
+                                        onDeleteCatalogItem(item.id);
+                                      }}
+                                      className="w-full px-3 py-1.5 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                                      <span>Excluir da Base</span>
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             )}
                           </div>
-
-                          {/* 3-dots menu button */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setAddToListDropdownItemId(null);
-                              if (activeCatalogMenuId === item.id) {
-                                setActiveCatalogMenuId(null);
-                              } else {
-                                const rect = e.currentTarget.getBoundingClientRect();
-                                setCatalogMenuUpwards(window.innerHeight - rect.bottom < 200);
-                                setActiveCatalogMenuId(item.id);
-                              }
-                            }}
-                            className="w-8 h-8 rounded-xl hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
-                            title="Opções do item"
-                          >
-                            <MoreVertical className="w-4 h-4" />
-                          </button>
-
-                          {/* Dropdown Options */}
-                          {activeCatalogMenuId === item.id && (
-                            <div
-                              className={`absolute right-0 z-50 w-48 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 animate-in fade-in zoom-in-95 duration-150 max-h-[min(260px,75vh)] overflow-y-auto ${
-                                catalogMenuUpwards
-                                  ? 'bottom-full mb-1 origin-bottom-right'
-                                  : 'top-full mt-1 origin-top-right'
-                              }`}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveCatalogMenuId(null);
-                                  handleQuickAdd(item);
-                                }}
-                                className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 flex items-center gap-2 transition-colors cursor-pointer"
-                              >
-                                <Plus className="w-3.5 h-3.5 text-blue-600" />
-                                <span>Adicionar à {activeList?.fabrica || 'Lista'}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveCatalogMenuId(null);
-                                  handleOpenEditCatalog(item);
-                                }}
-                                className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors cursor-pointer"
-                              >
-                                <Edit3 className="w-3.5 h-3.5 text-slate-500" />
-                                <span>Editar Item na Base</span>
-                              </button>
-
-                              {onDeleteCatalogItem && (
-                                <>
-                                  <div className="border-t border-slate-100 my-1"></div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setActiveCatalogMenuId(null);
-                                      onDeleteCatalogItem(item.id);
-                                    }}
-                                    className="w-full px-3 py-1.5 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                                    <span>Excluir da Base</span>
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          )}
                         </div>
                       </div>
                     );
@@ -2181,23 +2452,45 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             alt="Foto do produto"
                             className="w-full h-full object-cover"
                           />
-                          <button
-                            type="button"
-                            onClick={() => setCatalogFotoUrl('')}
-                            className="absolute top-0 right-0 p-1 bg-rose-600 hover:bg-rose-700 text-white rounded-bl-lg transition-colors cursor-pointer"
-                            title="Remover foto"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
+                          {isUploadingCatalogPhoto && (
+                            <div className="absolute inset-0 bg-slate-900/60 flex items-center justify-center">
+                              <Loader2 className="w-4 h-4 text-white animate-spin" />
+                            </div>
+                          )}
+                          {!isUploadingCatalogPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                revokeCatalogPreviewUrl();
+                                setCatalogPendingPhotoBlob(null);
+                                setCatalogPhotoError(null);
+                                setCatalogFotoUrl('');
+                              }}
+                              className="absolute top-0 right-0 p-1 bg-rose-600 hover:bg-rose-700 text-white rounded-bl-lg transition-colors cursor-pointer"
+                              title="Remover foto"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <div className="w-12 h-12 rounded-xl bg-slate-100 border border-dashed border-slate-300 flex items-center justify-center text-slate-400">
-                          <ImageIcon className="w-5 h-5 opacity-60" />
+                          {isProcessingCatalogPhoto ? (
+                            <Loader2 className="w-5 h-5 text-blue-600 animate-spin" />
+                          ) : (
+                            <ImageIcon className="w-5 h-5 opacity-60" />
+                          )}
                         </div>
                       )}
                       <div>
                         <span className="text-xs font-bold text-slate-700 block">
-                          {catalogFotoUrl ? 'Foto anexada' : 'Nenhuma foto anexada'}
+                          {isUploadingCatalogPhoto
+                            ? 'Enviando foto ao Storage...'
+                            : isProcessingCatalogPhoto
+                            ? 'Comprimindo foto...'
+                            : catalogFotoUrl
+                            ? 'Foto anexada'
+                            : 'Nenhuma foto anexada'}
                         </span>
                         <span className="text-[11px] text-slate-400">
                           {catalogFotoUrl ? 'Clique no X para remover ou tire outra' : 'Tire com a câmera ou escolha da galeria'}
@@ -2207,35 +2500,52 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
+                        disabled={isUploadingCatalogPhoto || isProcessingCatalogPhoto}
                         onClick={() => setIsCatalogCameraOpen(true)}
-                        className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer shadow-2xs"
+                        className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer shadow-2xs"
                         title="Tirar foto com a câmera"
                       >
                         <Camera className="w-3.5 h-3.5" />
                         <span className="hidden sm:inline">Câmera</span>
                       </button>
-                      <label className="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer shadow-2xs">
+                      <label className={`px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 flex items-center gap-1.5 text-xs font-bold transition-colors shadow-2xs ${(isUploadingCatalogPhoto || isProcessingCatalogPhoto) ? 'opacity-50 pointer-events-none' : 'cursor-pointer'}`}>
                         <ImageIcon className="w-3.5 h-3.5" />
                         <span className="hidden sm:inline">Galeria</span>
                         <input
                           type="file"
                           accept="image/*"
+                          disabled={isUploadingCatalogPhoto || isProcessingCatalogPhoto}
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
                             if (file) {
+                              setCatalogPhotoError(null);
+                              setIsProcessingCatalogPhoto(true);
                               try {
-                                const compressed = await compressImage(file, 640, 640, 0.70);
-                                setCatalogFotoUrl(compressed);
-                              } catch (err) {
+                                const compressed = await compressImageToBlob(file, 800, 800, 0.7);
+                                revokeCatalogPreviewUrl();
+                                catalogPreviewObjectUrlRef.current = compressed.previewUrl;
+                                setCatalogFotoUrl(compressed.previewUrl);
+                                setCatalogPendingPhotoBlob(compressed.blob);
+                              } catch (err: any) {
                                 console.warn('Erro ao processar imagem do catálogo:', err);
+                                setCatalogPhotoError(err?.message || 'Não foi possível processar a imagem selecionada.');
+                              } finally {
+                                setIsProcessingCatalogPhoto(false);
                               }
                             }
+                            e.target.value = '';
                           }}
                           className="hidden"
                         />
                       </label>
                     </div>
                   </div>
+                  {catalogPhotoError && (
+                    <div className="mt-2 p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-xs text-rose-800">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span className="flex-1 leading-snug font-medium">{catalogPhotoError}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2243,17 +2553,28 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
+                  disabled={isUploadingCatalogPhoto}
                   onClick={() => setShowCatalogForm(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-bold transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-50 text-slate-600 text-xs font-bold transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-2xs flex items-center gap-1.5"
+                  disabled={isUploadingCatalogPhoto || isProcessingCatalogPhoto}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-2xs flex items-center gap-1.5"
                 >
-                  <Check className="w-4 h-4 stroke-[2.5]" />
-                  <span>{editingCatalogItem ? 'Salvar Alterações na Base' : 'Cadastrar na Base Permanente'}</span>
+                  {isUploadingCatalogPhoto ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Enviando foto...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4 stroke-[2.5]" />
+                      <span>{editingCatalogItem ? 'Salvar Alterações na Base' : 'Cadastrar na Base Permanente'}</span>
+                    </>
+                  )}
                 </button>
               </div>
             </form>
@@ -2265,7 +2586,15 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       <CameraModal
         isOpen={isCatalogCameraOpen}
         onClose={() => setIsCatalogCameraOpen(false)}
-        onCapture={(photo) => setCatalogFotoUrl(photo)}
+        onCapture={(previewUrl, blob) => {
+          revokeCatalogPreviewUrl();
+          if (previewUrl.startsWith('blob:')) {
+            catalogPreviewObjectUrlRef.current = previewUrl;
+          }
+          setCatalogFotoUrl(previewUrl);
+          setCatalogPendingPhotoBlob(blob || null);
+          setCatalogPhotoError(null);
+        }}
         title={catalogNome.trim() ? `Foto de: ${catalogNome}` : 'Tirar Foto para a Base'}
       />
 

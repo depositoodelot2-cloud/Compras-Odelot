@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   ArrowLeft,
   DollarSign,
@@ -24,7 +24,6 @@ import {
   ExternalLink,
   Check,
   RefreshCw,
-  RotateCcw,
   Loader2,
 } from 'lucide-react';
 import {
@@ -49,6 +48,7 @@ import {
   resolveProductImage,
   getProductQuoteResponse,
   mergeQuoteItems,
+  getProductManualAllocations,
 } from '../utils';
 import { saveDocument, STORAGE_KEYS, getLocal, setLocal } from '../firebase';
 
@@ -65,7 +65,7 @@ interface QuotesViewProps {
   onSaveQuote: (quote: SupplierQuote) => void;
   onBackToList: () => void;
   onOpenPortalModal: (supplier: Supplier, list: PurchaseList) => void;
-  onOpenPrintModal: (quote: SupplierQuote, supplier: Supplier, list: PurchaseList) => void;
+  onOpenPrintModal: (quote: SupplierQuote, supplier: Supplier, list: PurchaseList, isOrder?: boolean) => void;
   onOpenNewSupplier: () => void;
   onEditSupplier?: (supplier: Supplier) => void;
   onSelectWinner?: (
@@ -74,7 +74,20 @@ interface QuotesViewProps {
     price?: number,
     supplierName?: string
   ) => Promise<boolean> | boolean | void;
-  onUndoWinnerChoice?: (productId: string) => Promise<boolean> | boolean | void;
+  onToggleSupplierSelection?: (
+    productId: string,
+    supplierId: string,
+    price?: number,
+    supplierName?: string,
+    defaultQty?: number
+  ) => Promise<boolean> | boolean | void;
+  onUpdateSupplierAllocationQty?: (
+    productId: string,
+    supplierId: string,
+    quantity: number,
+    supplierMeta?: { supplierName?: string; price?: number }
+  ) => Promise<void> | void;
+  onUndoWinnerChoice?: (productId: string, supplierId?: string) => Promise<boolean> | boolean | void;
   onRefreshQuotes?: () => Promise<void> | void;
   onUpdateProductOrderQty?: (productId: string, quantity: number) => Promise<void> | void;
 }
@@ -109,6 +122,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   onOpenNewSupplier,
   onEditSupplier,
   onSelectWinner,
+  onToggleSupplierSelection,
+  onUpdateSupplierAllocationQty,
   onUndoWinnerChoice,
   onRefreshQuotes,
   onUpdateProductOrderQty,
@@ -203,6 +218,12 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       seenKeys.add(key);
       unique.push(p);
     }
+    unique.sort((a, b) =>
+      (a.nome || '').trim().localeCompare((b.nome || '').trim(), 'pt-BR', {
+        sensitivity: 'base',
+        numeric: true,
+      })
+    );
     return unique;
   }, [products, activeList?.id]);
 
@@ -285,22 +306,41 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   const [selectedOrderSupplierId, setSelectedOrderSupplierId] = useState<string>('');
   const [copiedOrderText, setCopiedOrderText] = useState(false);
 
+  const dirtyAllocKeysRef = useRef<Set<string>>(new Set());
+  const allocSaveTimeoutsRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
   // Re-sincroniza orderQuantities ao mudar de lista ou quando os produtos carregam do Firestore
   useEffect(() => {
     if (!activeList?.id) return;
     const storageKey = `app_compras_order_qty_${activeList.id}`;
     const localSaved = getLocal<Record<string, number>>(storageKey, {});
+    const manualWinnersMap = getLocal<Record<string, any>>(STORAGE_KEYS.MANUAL_WINNERS, {});
     const fromProducts: Record<string, number> = {};
     listProducts.forEach((p) => {
       if (p.quantidadePedido !== undefined) {
         fromProducts[p.id] = p.quantidadePedido;
       }
+      const allocs = getProductManualAllocations(p, manualWinnersMap[p.id]);
+      allocs.forEach((a) => {
+        if (a.quantidadeCompra !== undefined) {
+          fromProducts[`${p.id}__${a.supplierId}`] = a.quantidadeCompra;
+        }
+      });
     });
-    setOrderQuantities((prev) => ({
-      ...fromProducts,
-      ...localSaved,
-      ...prev,
-    }));
+    setOrderQuantities((prev) => {
+      const merged: Record<string, number> = {
+        ...localSaved,
+        ...prev,
+        ...fromProducts,
+      };
+      // Preserva edições em digitação recente que ainda não finalizaram o debounce
+      dirtyAllocKeysRef.current.forEach((k) => {
+        if (prev[k] !== undefined) {
+          merged[k] = prev[k];
+        }
+      });
+      return merged;
+    });
   }, [activeList?.id, listProducts]);
 
   // Feedback visual e controle de estado para escolha de fornecedor na Disputa
@@ -315,29 +355,77 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     >
   >({});
 
+  const contentScrollRef = useRef<HTMLDivElement>(null);
+
+  const anchorDisputaCardScroll = (productId: string) => {
+    const container = contentScrollRef.current;
+    if (!container) return () => {};
+    const escapedId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(productId) : productId;
+    const cardEl = container.querySelector<HTMLElement>(`[data-disputa-product-id="${escapedId}"]`);
+    const initialOffsetTop = cardEl
+      ? cardEl.getBoundingClientRect().top - container.getBoundingClientRect().top
+      : null;
+    const savedScrollTop = container.scrollTop;
+
+    const restore = () => {
+      const sc = contentScrollRef.current;
+      if (!sc) return;
+      const el = sc.querySelector<HTMLElement>(`[data-disputa-product-id="${escapedId}"]`);
+      if (el && initialOffsetTop !== null) {
+        const currentOffset = el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+        const delta = currentOffset - initialOffsetTop;
+        if (Math.abs(delta) > 1) {
+          sc.scrollTop += delta;
+        }
+      } else if (Math.abs(sc.scrollTop - savedScrollTop) > 1) {
+        sc.scrollTop = savedScrollTop;
+      }
+    };
+
+    return () => {
+      requestAnimationFrame(() => {
+        restore();
+        requestAnimationFrame(restore);
+      });
+    };
+  };
+
   const handleChooseWinner = async (
     productId: string,
     supplierId: string,
     price: number,
-    supplierName: string
+    supplierName: string,
+    supplierQty: number = 1,
+    wasSelected: boolean = false
   ) => {
+    const restoreScroll = anchorDisputaCardScroll(productId);
+
     // 1. Marca imediatamente como "Salvando..."
     setWinnerSavingMap((prev) => ({
       ...prev,
-      [productId]: { status: 'saving', targetSupplierId: supplierId, message: 'Salvando...' },
+      [productId]: {
+        status: 'saving',
+        targetSupplierId: supplierId,
+        message: wasSelected ? 'Removendo seleção...' : 'Salvando seleção...',
+      },
     }));
+    restoreScroll();
 
     try {
-      const result = await onSelectWinner?.(productId, supplierId, price, supplierName);
+      const result = onToggleSupplierSelection
+        ? await onToggleSupplierSelection(productId, supplierId, price, supplierName, supplierQty)
+        : await onSelectWinner?.(productId, supplierId, price, supplierName);
+      restoreScroll();
       if (result !== false) {
         setWinnerSavingMap((prev) => ({
           ...prev,
           [productId]: {
             status: 'saved',
             targetSupplierId: supplierId,
-            message: 'Escolha salva',
+            message: wasSelected ? 'Seleção removida' : 'Fornecedor selecionado',
           },
         }));
+        restoreScroll();
         setTimeout(() => {
           setWinnerSavingMap((prev) => {
             if (prev[productId]?.status === 'saved') {
@@ -347,7 +435,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
             }
             return prev;
           });
-        }, 2500);
+        }, 2000);
       } else {
         throw new Error('Falha ao gravar no banco');
       }
@@ -357,7 +445,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         [productId]: {
           status: 'error',
           targetSupplierId: supplierId,
-          message: 'Erro ao salvar. Escolha revertida.',
+          message: 'Erro ao salvar. Seleção revertida.',
         },
       }));
       setTimeout(() => {
@@ -373,22 +461,28 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     }
   };
 
-  const handleUndoWinner = async (productId: string) => {
+  const handleUndoWinner = async (productId: string, supplierId?: string) => {
+    const restoreScroll = anchorDisputaCardScroll(productId);
+
     setWinnerSavingMap((prev) => ({
       ...prev,
-      [productId]: { status: 'saving', message: 'Removendo...' },
+      [productId]: { status: 'saving', targetSupplierId: supplierId, message: 'Removendo...' },
     }));
+    restoreScroll();
 
     try {
-      const result = await onUndoWinnerChoice?.(productId);
+      const result = await onUndoWinnerChoice?.(productId, supplierId);
+      restoreScroll();
       if (result !== false) {
         setWinnerSavingMap((prev) => ({
           ...prev,
           [productId]: {
             status: 'saved',
-            message: 'Voltou ao menor preço',
+            targetSupplierId: supplierId,
+            message: supplierId ? 'Seleção removida' : 'Voltou ao menor preço',
           },
         }));
+        restoreScroll();
         setTimeout(() => {
           setWinnerSavingMap((prev) => {
             if (prev[productId]?.status === 'saved') {
@@ -398,16 +492,17 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
             }
             return prev;
           });
-        }, 2500);
+        }, 2000);
       } else {
-        throw new Error('Falha ao remover escolha manual');
+        throw new Error('Falha ao remover seleção manual');
       }
     } catch (err) {
       setWinnerSavingMap((prev) => ({
         ...prev,
         [productId]: {
           status: 'error',
-          message: 'Erro ao desfazer escolha.',
+          targetSupplierId: supplierId,
+          message: 'Erro ao remover seleção.',
         },
       }));
       setTimeout(() => {
@@ -423,17 +518,41 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     }
   };
 
-  // Sync state when supplier or quote changes
+  // Track last active supplier and list to avoid re-syncing while user is actively typing
+  const lastLoadedQuoteKeyRef = useRef<string>('');
+  const lastLoadedQuoteIdRef = useRef<string | null>(null);
+  const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const latestQuoteItemsRef = useRef(quoteItems);
+  latestQuoteItemsRef.current = quoteItems;
+
+  // Cleanup auto-save timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  // Sync state when supplier or list changes (or when quote is first loaded from database)
   React.useEffect(() => {
-    if (existingQuote) {
-      if (existingQuote.itens) {
+    const key = `${activeList.id}_${activeSupplier?.id || ''}`;
+    const quoteId = existingQuote?.id || null;
+    const isNewContext = lastLoadedQuoteKeyRef.current !== key;
+    const isInitialQuoteLoad = !lastLoadedQuoteIdRef.current && !!quoteId;
+
+    if (isNewContext || isInitialQuoteLoad) {
+      lastLoadedQuoteKeyRef.current = key;
+      lastLoadedQuoteIdRef.current = quoteId;
+
+      if (existingQuote && existingQuote.itens) {
         const currentProductIds = new Set(listProducts.map((p) => p.id));
         const sanitized: Record<string, QuoteItemResponse> = {};
         Object.entries(existingQuote.itens).forEach(([k, val]) => {
           if (currentProductIds.size > 0 && !currentProductIds.has(k)) {
             return;
           }
-          const b = val.ma?.trim();
+          const b = (val.ma || '').trim();
           sanitized[k] = {
             ...val,
             ma:
@@ -445,33 +564,72 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
           };
         });
         setQuoteItems(sanitized);
+        setPrazoEntrega(existingQuote.prazoEntrega || '24 a 48 horas');
+        setCondicoesPagamento(existingQuote.condicoesPagamento || '28 DDL');
+        setFrete(existingQuote.frete || 'CIF (Incluso)');
+        setObservacoesGerais(existingQuote.observacoesGerais || '');
       } else {
-        setQuoteItems({});
+        // Pre-initialize empty items with requested quantities (starting with 1) and empty brand
+        const initial: Record<string, QuoteItemResponse> = {};
+        listProducts.forEach((p) => {
+          initial[p.id] = {
+            precoUnitario: 0,
+            quantidade: 1,
+            ma: '',
+            observacao: '',
+          };
+        });
+        setQuoteItems(initial);
+        setPrazoEntrega('24 a 48 horas');
+        setCondicoesPagamento('28 DDL');
+        setFrete('CIF (Incluso)');
+        setObservacoesGerais('');
       }
-      setPrazoEntrega(existingQuote.prazoEntrega || '24 a 48 horas');
-      setCondicoesPagamento(existingQuote.condicoesPagamento || '28 DDL');
-      setFrete(existingQuote.frete || 'CIF (Incluso)');
-      setObservacoesGerais(existingQuote.observacoesGerais || '');
-    } else {
-      // Pre-initialize empty items with requested quantities (starting with 1) and empty brand
-      const initial: Record<string, QuoteItemResponse> = {};
-      listProducts.forEach((p) => {
-        initial[p.id] = {
-          precoUnitario: 0,
-          quantidade: 1,
-          ma: '',
-          observacao: '',
-        };
-      });
-      setQuoteItems(initial);
-      setPrazoEntrega('24 a 48 horas');
-      setCondicoesPagamento('28 DDL');
-      setFrete('CIF (Incluso)');
-      setObservacoesGerais('');
     }
   }, [existingQuote, activeSupplier?.id, activeList.id, listProducts]);
 
-  // Handle item change with real-time auto-save
+  const triggerAutoSave = useCallback(
+    (itemsToSave: Record<string, QuoteItemResponse>) => {
+      if (!activeSupplier || !activeList?.id) return;
+      const currentProductIds = new Set(listProducts.map((p) => p.id));
+      const activeListQuoteItems: Record<string, QuoteItemResponse> = {};
+      for (const [k, v] of Object.entries(itemsToSave)) {
+        if (currentProductIds.size === 0 || currentProductIds.has(k)) {
+          activeListQuoteItems[k] = v;
+        }
+      }
+      const hasPrices = Object.values(activeListQuoteItems).some(
+        (i) => Number(i.precoUnitario) > 0
+      );
+      const newQuote: SupplierQuote = {
+        id: existingQuote ? existingQuote.id : `quote-${Date.now()}`,
+        listaId: activeList.id,
+        fornecedorId: activeSupplier.id,
+        itens: activeListQuoteItems,
+        status: hasPrices ? 'respondido' : 'pendente',
+        preenchidoPor: 'empresa',
+        prazoEntrega: prazoEntrega || '24 a 48 horas',
+        condicoesPagamento: condicoesPagamento || '28 DDL',
+        frete: frete || 'CIF (Incluso)',
+        observacoesGerais: observacoesGerais || '',
+        atualizadoEm: new Date().toISOString(),
+      };
+      onSaveQuote(newQuote);
+    },
+    [
+      activeSupplier,
+      activeList.id,
+      listProducts,
+      existingQuote,
+      prazoEntrega,
+      condicoesPagamento,
+      frete,
+      observacoesGerais,
+      onSaveQuote,
+    ]
+  );
+
+  // Handle item change with debounced auto-save (smooth typing without flickering or letter disappearing)
   const handleItemFieldChange = (
     productId: string,
     field: keyof QuoteItemResponse,
@@ -491,33 +649,23 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         },
       };
 
-      if (activeSupplier) {
-        const currentProductIds = new Set(listProducts.map((p) => p.id));
-        const activeListQuoteItems: Record<string, QuoteItemResponse> = {};
-        for (const [k, v] of Object.entries(updated)) {
-          if (currentProductIds.size === 0 || currentProductIds.has(k)) {
-            activeListQuoteItems[k] = v;
-          }
-        }
-        const hasPrices = Object.values(activeListQuoteItems).some((i) => Number(i.precoUnitario) > 0);
-        const newQuote: SupplierQuote = {
-          id: existingQuote ? existingQuote.id : `quote-${Date.now()}`,
-          listaId: activeList.id,
-          fornecedorId: activeSupplier.id,
-          itens: activeListQuoteItems,
-          status: hasPrices ? 'respondido' : 'pendente',
-          preenchidoPor: 'empresa',
-          prazoEntrega: prazoEntrega || '24 a 48 horas',
-          condicoesPagamento: condicoesPagamento || '28 DDL',
-          frete: frete || 'CIF (Incluso)',
-          observacoesGerais: observacoesGerais || '',
-          atualizadoEm: new Date().toISOString(),
-        };
-        onSaveQuote(newQuote);
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
       }
+      saveTimeoutRef.current = setTimeout(() => {
+        triggerAutoSave(updated);
+      }, 500);
 
       return updated;
     });
+  };
+
+  const handleFieldBlur = () => {
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+      triggerAutoSave(latestQuoteItemsRef.current);
+    }
   };
 
   // Keyboard navigation: Enter moves to next input (Preço -> Qtd -> Marca -> Obs.: -> Próximo Card)
@@ -600,7 +748,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     return Array.from(map.values());
   }, [quotes, activeList?.id]);
 
-  // Group winning products by supplier for the current active list (for Listas de Pedidos tab)
+  // Group winning/selected products by supplier for the current active list (for Listas de Pedidos tab)
   const { wonProductsBySupplier, unquotedProducts } = useMemo(() => {
     const wonMap: Record<
       string,
@@ -609,13 +757,17 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         price: number;
         ma?: string;
         supplierQty: number;
+        allocatedQty?: number;
         isManualChoice: boolean;
         isLowestPrice: boolean;
+        isSplitOrder: boolean;
+        splitCount: number;
         quote: SupplierQuote;
       }>
     > = {};
 
     const unquoted: ProductItem[] = [];
+    const manualWinnersMap = getLocal<Record<string, any>>(STORAGE_KEYS.MANUAL_WINNERS, {});
 
     listProducts.forEach((p) => {
       // Find all quotes for this product with precoUnitario > 0
@@ -649,29 +801,50 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       const minPrice = Math.min(...validQuotes.map((v) => v.price));
       const lowestQuote = validQuotes.find((v) => v.price === minPrice);
 
-      // Check if user manually selected a winner for this product
-      const manualWinnersMap = getLocal<Record<string, any>>(STORAGE_KEYS.MANUAL_WINNERS, {});
-      const localManual = manualWinnersMap[p.id];
-      const manualWinnerId = p.fornecedorEscolhidoId || (localManual?.isManualSelection ? localManual.supplierId : undefined);
-      const manualQuote = manualWinnerId
-        ? validQuotes.find((v) => v.supplierId === manualWinnerId)
-        : null;
+      const manualAllocations = getProductManualAllocations(p, manualWinnersMap[p.id]);
+      const matchedAllocations = manualAllocations
+        .map((alloc) => {
+          const qItem = validQuotes.find((v) => v.supplierId === alloc.supplierId);
+          return qItem ? { alloc, qItem } : null;
+        })
+        .filter((x): x is { alloc: NonNullable<typeof manualAllocations[number]>; qItem: typeof validQuotes[number] } => x !== null);
 
-      const winningItem = manualQuote || lowestQuote;
-
-      if (winningItem) {
-        const sId = winningItem.supplierId;
+      if (matchedAllocations.length > 0) {
+        const isSplitOrder = matchedAllocations.length > 1;
+        matchedAllocations.forEach(({ alloc, qItem }) => {
+          const sId = qItem.supplierId;
+          if (!wonMap[sId]) {
+            wonMap[sId] = [];
+          }
+          wonMap[sId].push({
+            product: p,
+            price: qItem.price,
+            ma: qItem.ma,
+            supplierQty: qItem.supplierQty,
+            allocatedQty: alloc.quantidadeCompra,
+            isManualChoice: true,
+            isLowestPrice: qItem.price === minPrice,
+            isSplitOrder,
+            splitCount: matchedAllocations.length,
+            quote: qItem.quote,
+          });
+        });
+      } else if (lowestQuote) {
+        const sId = lowestQuote.supplierId;
         if (!wonMap[sId]) {
           wonMap[sId] = [];
         }
         wonMap[sId].push({
           product: p,
-          price: winningItem.price,
-          ma: winningItem.ma,
-          supplierQty: winningItem.supplierQty,
-          isManualChoice: !!manualQuote && Boolean(p.isManualSelection || localManual?.isManualSelection || manualWinnerId !== lowestQuote?.supplierId),
-          isLowestPrice: winningItem.price === minPrice,
-          quote: winningItem.quote,
+          price: lowestQuote.price,
+          ma: lowestQuote.ma,
+          supplierQty: lowestQuote.supplierQty,
+          allocatedQty: p.quantidadePedido,
+          isManualChoice: false,
+          isLowestPrice: true,
+          isSplitOrder: false,
+          splitCount: 1,
+          quote: lowestQuote.quote,
         });
       }
     });
@@ -679,7 +852,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     return { wonProductsBySupplier: wonMap, unquotedProducts: unquoted };
   }, [listProducts, quotesForList]);
 
-  // Suppliers who won at least one product
+  // Suppliers who won or were selected for at least one product
   const suppliersWithWonItems = useMemo(() => {
     return suppliers.filter((s) => wonProductsBySupplier[s.id]?.length > 0);
   }, [suppliers, wonProductsBySupplier]);
@@ -700,44 +873,122 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     return wonProductsBySupplier[activeOrderSupplier.id] || [];
   }, [activeOrderSupplier, wonProductsBySupplier]);
 
+  const resolveOrderItemQty = useCallback(
+    (
+      item: {
+        product: ProductItem;
+        supplierQty: number;
+        allocatedQty?: number;
+        isSplitOrder?: boolean;
+      },
+      supplierId: string
+    ): number => {
+      const pairKey = `${item.product.id}__${supplierId}`;
+      if (orderQuantities[pairKey] !== undefined) {
+        return Math.max(0, Number(orderQuantities[pairKey]) || 0);
+      }
+      if (item.allocatedQty !== undefined) {
+        return Math.max(0, Number(item.allocatedQty) || 0);
+      }
+      if (!item.isSplitOrder && orderQuantities[item.product.id] !== undefined) {
+        return Math.max(0, Number(orderQuantities[item.product.id]) || 0);
+      }
+      if (!item.isSplitOrder && item.product.quantidadePedido !== undefined) {
+        return Math.max(0, Number(item.product.quantidadePedido) || 0);
+      }
+      return Math.max(0, Number(item.supplierQty) || 0);
+    },
+    [orderQuantities]
+  );
+
   const totalOrderValue = useMemo(() => {
+    if (!activeOrderSupplier) return 0;
     return wonItemsForActiveSupplier.reduce((sum, item) => {
-      const qty =
-        orderQuantities[item.product.id] !== undefined
-          ? orderQuantities[item.product.id]
-          : item.supplierQty;
+      const qty = resolveOrderItemQty(item, activeOrderSupplier.id);
       return sum + item.price * Math.max(0, qty);
     }, 0);
-  }, [wonItemsForActiveSupplier, orderQuantities]);
+  }, [wonItemsForActiveSupplier, activeOrderSupplier, resolveOrderItemQty]);
+
+  const persistAllocationQuantity = useCallback(
+    (
+      productId: string,
+      supplierId: string,
+      nextQty: number,
+      immediate: boolean,
+      supplierMeta?: { supplierName?: string; price?: number },
+      alsoUpdateLegacyProductQty?: boolean
+    ) => {
+      const pairKey = `${productId}__${supplierId}`;
+      const cleanQty = Math.max(0, isNaN(nextQty) ? 0 : nextQty);
+
+      setOrderQuantities((prev) => {
+        const updated: Record<string, number> = {
+          ...prev,
+          [pairKey]: cleanQty,
+          ...(alsoUpdateLegacyProductQty ? { [productId]: cleanQty } : {}),
+        };
+        if (activeList?.id) {
+          setLocal(`app_compras_order_qty_${activeList.id}`, updated);
+        }
+        return updated;
+      });
+
+      dirtyAllocKeysRef.current.add(pairKey);
+      if (allocSaveTimeoutsRef.current[pairKey]) {
+        clearTimeout(allocSaveTimeoutsRef.current[pairKey]);
+      }
+
+      const flush = async () => {
+        try {
+          if (onUpdateSupplierAllocationQty) {
+            await onUpdateSupplierAllocationQty(productId, supplierId, cleanQty, supplierMeta);
+          } else if (alsoUpdateLegacyProductQty) {
+            await onUpdateProductOrderQty?.(productId, cleanQty);
+          }
+        } finally {
+          setTimeout(() => {
+            dirtyAllocKeysRef.current.delete(pairKey);
+          }, 400);
+        }
+      };
+
+      if (immediate) {
+        flush();
+      } else {
+        allocSaveTimeoutsRef.current[pairKey] = setTimeout(flush, 300);
+      }
+    },
+    [activeList?.id, onUpdateSupplierAllocationQty, onUpdateProductOrderQty]
+  );
 
   const handleUpdateOrderQty = (productId: string, delta: number) => {
-    setOrderQuantities((prev) => {
-      const wonItem = wonItemsForActiveSupplier.find((item) => item.product.id === productId);
-      const defaultQty =
-        wonItem?.product.quantidadePedido !== undefined
-          ? wonItem.product.quantidadePedido
-          : (wonItem ? wonItem.supplierQty : 1);
-      const current = prev[productId] !== undefined ? prev[productId] : defaultQty;
-      const next = Math.max(0, current + delta);
-      const updated = { ...prev, [productId]: next };
-      if (activeList?.id) {
-        setLocal(`app_compras_order_qty_${activeList.id}`, updated);
-      }
-      onUpdateProductOrderQty?.(productId, next);
-      return updated;
-    });
+    if (!activeOrderSupplier) return;
+    const wonItem = wonItemsForActiveSupplier.find((item) => item.product.id === productId);
+    if (!wonItem) return;
+    const current = resolveOrderItemQty(wonItem, activeOrderSupplier.id);
+    const next = Math.max(0, current + delta);
+    persistAllocationQuantity(
+      productId,
+      activeOrderSupplier.id,
+      next,
+      true,
+      { supplierName: activeOrderSupplier.nome, price: wonItem.price },
+      !wonItem.isSplitOrder
+    );
   };
 
   const handleSetOrderQty = (productId: string, val: number) => {
+    if (!activeOrderSupplier) return;
+    const wonItem = wonItemsForActiveSupplier.find((item) => item.product.id === productId);
     const next = Math.max(0, val);
-    setOrderQuantities((prev) => {
-      const updated = { ...prev, [productId]: next };
-      if (activeList?.id) {
-        setLocal(`app_compras_order_qty_${activeList.id}`, updated);
-      }
-      onUpdateProductOrderQty?.(productId, next);
-      return updated;
-    });
+    persistAllocationQuantity(
+      productId,
+      activeOrderSupplier.id,
+      next,
+      false,
+      wonItem ? { supplierName: activeOrderSupplier.nome, price: wonItem.price } : undefined,
+      !wonItem?.isSplitOrder
+    );
   };
 
   const handleSendOrderWhatsApp = () => {
@@ -748,14 +999,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     msg += `Contato: ${activeOrderSupplier.contatoNome || 'Vendas'}\n\n`;
     msg += `Olá! Segue a relação de itens aprovados para faturamento:\n\n`;
 
-    wonItemsForActiveSupplier.forEach((item, idx) => {
-      const qty =
-        orderQuantities[item.product.id] !== undefined
-          ? orderQuantities[item.product.id]
-          : item.supplierQty;
+    let lineNum = 0;
+    wonItemsForActiveSupplier.forEach((item) => {
+      const qty = resolveOrderItemQty(item, activeOrderSupplier.id);
       if (qty > 0) {
+        lineNum += 1;
         const sub = item.price * qty;
-        msg += `${idx + 1}. *${item.product.nome}*\n`;
+        msg += `${lineNum}. *${item.product.nome}*\n`;
         msg += `   • Qtd a comprar: ${qty} ${item.product.unidade}\n`;
         msg += `   • Preço cotado: ${formatCurrency(item.price)}/${item.product.unidade}\n`;
         if (item.ma) msg += `   • Marca: ${item.ma}\n`;
@@ -777,14 +1027,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     msg += `Contato: ${activeOrderSupplier.contatoNome || 'Vendas'} (${activeOrderSupplier.telefone})\n\n`;
     msg += `ITENS DO PEDIDO:\n`;
 
-    wonItemsForActiveSupplier.forEach((item, idx) => {
-      const qty =
-        orderQuantities[item.product.id] !== undefined
-          ? orderQuantities[item.product.id]
-          : item.supplierQty;
+    let lineNum = 0;
+    wonItemsForActiveSupplier.forEach((item) => {
+      const qty = resolveOrderItemQty(item, activeOrderSupplier.id);
       if (qty > 0) {
+        lineNum += 1;
         const sub = item.price * qty;
-        msg += `${idx + 1}. ${item.product.nome}\n`;
+        msg += `${lineNum}. ${item.product.nome}\n`;
         msg += `   Qtd: ${qty} ${item.product.unidade} | Unit: ${formatCurrency(item.price)} | Subtotal: ${formatCurrency(sub)}\n`;
         if (item.ma) msg += `   Marca: ${item.ma}\n`;
       }
@@ -812,23 +1061,20 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       fornecedorId: activeOrderSupplier.id,
       itens: Object.fromEntries(
         wonItemsForActiveSupplier.map((item) => {
-          const qty =
-            orderQuantities[item.product.id] !== undefined
-              ? orderQuantities[item.product.id]
-              : item.supplierQty;
+          const qty = resolveOrderItemQty(item, activeOrderSupplier.id);
           return [
             item.product.id,
             {
               precoUnitario: item.price,
               quantidade: qty,
-              ma: item.ma || item.product.marca || '',
+              ma: (item.ma || '').trim(),
             },
           ];
         })
       ),
     };
 
-    onOpenPrintModal(quoteWithCustomQuantities, activeOrderSupplier, activeList);
+    onOpenPrintModal(quoteWithCustomQuantities, activeOrderSupplier, activeList, true);
   };
 
   // Save current quote
@@ -1056,7 +1302,10 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       </div>
 
       {/* Main Content Area - ROLAGEM SUAVE COM CABEÇALHO FIXO */}
-      <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4 max-w-3xl w-full mx-auto pb-28">
+      <div
+        ref={contentScrollRef}
+        className="flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] p-4 space-y-4 max-w-3xl w-full mx-auto pb-28"
+      >
         {/* SUBTAB 1: COTAR */}
         {subTab === 'cotar' && (
           <>
@@ -1395,8 +1644,16 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                   return (
                     <div
                       key={p.id}
-                      className="p-3 sm:p-4 bg-white rounded-2xl border border-slate-200 shadow-2xs hover:border-blue-300 transition-all space-y-2.5"
+                      className="relative p-3 sm:p-4 bg-white rounded-2xl border border-slate-200 shadow-2xs hover:border-blue-300 transition-all space-y-2.5"
                     >
+                      {/* Numeração sequencial discreta no canto superior esquerdo */}
+                      <span
+                        className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200/90 ring-2 ring-white text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
+                        aria-hidden="true"
+                      >
+                        {idx + 1}
+                      </span>
+
                       {/* Top: Product Image + Info + Subtotal */}
                       <div className="flex items-start gap-3">
                         {/* Lugar para Imagem do Produto */}
@@ -1452,9 +1709,6 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                 {p.marca}
                               </span>
                             )}
-                            <span className="text-[10px] text-slate-400">
-                              #{idx + 1}
-                            </span>
                           </div>
                           <h4 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
                             {p.nome}
@@ -1584,22 +1838,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                             placeholder=""
                             data-nav-input={`${idx}-2`}
                             value={itemResp.ma || ''}
-                            onFocus={(e) => {
-                              const target = e.currentTarget;
-                              setTimeout(() => {
-                                try {
-                                  target.select();
-                                } catch {}
-                              }, 50);
-                            }}
-                            onClick={(e) => {
-                              const target = e.currentTarget;
-                              setTimeout(() => {
-                                try {
-                                  target.select();
-                                } catch {}
-                              }, 50);
-                            }}
+                            onBlur={handleFieldBlur}
                             onKeyDown={(e) => handleInputKeyDown(e, idx, 2)}
                             onChange={(e) =>
                               handleItemFieldChange(p.id, 'ma', e.target.value)
@@ -1618,22 +1857,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                             placeholder=""
                             data-nav-input={`${idx}-3`}
                             value={itemResp.observacao || ''}
-                            onFocus={(e) => {
-                              const target = e.currentTarget;
-                              setTimeout(() => {
-                                try {
-                                  target.select();
-                                } catch {}
-                              }, 50);
-                            }}
-                            onClick={(e) => {
-                              const target = e.currentTarget;
-                              setTimeout(() => {
-                                try {
-                                  target.select();
-                                } catch {}
-                              }, 50);
-                            }}
+                            onBlur={handleFieldBlur}
                             onKeyDown={(e) => handleInputKeyDown(e, idx, 3)}
                             onChange={(e) =>
                               handleItemFieldChange(p.id, 'observacao', e.target.value)
@@ -1675,13 +1899,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 )}
               </div>
               <p className="text-xs text-amber-800">
-                O fornecedor vencedor (menor preço ou escolhido) aparece sempre em <strong>1º lugar</strong> na lista. Você pode clicar em <strong>"Escolher"</strong> em qualquer outro fornecedor cotado para selecioná-lo para este produto.
+                O fornecedor de menor preço é sempre identificado em <strong>1º lugar</strong>. Você pode clicar em <strong>"Escolher"</strong> em um, dois ou mais fornecedores para o mesmo produto e distribuir as quantidades entre eles.
               </p>
             </div>
 
             {/* Price Battle Matrix */}
             <div className="space-y-3">
-              {listProducts.map((p) => {
+              {listProducts.map((p, prodIdx) => {
                 // Collect only suppliers that actually quoted this product (precoUnitario > 0)
                 // Deduplicate by supplierId to avoid multiple rows for same supplier
                 const supplierQuotesMap = new Map<
@@ -1691,6 +1915,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                     supplierName: string;
                     price: number;
                     ma?: string;
+                    quantidade: number;
                     quoteId: string;
                   }
                 >();
@@ -1705,6 +1930,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                       supplierName: sup?.nome || 'Fornecedor',
                       price,
                       ma: resp?.ma,
+                      quantidade: Number(resp?.quantidade) || 1,
                       quoteId: q.id,
                     });
                   }
@@ -1712,65 +1938,74 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
                 const quotedRows = Array.from(supplierQuotesMap.values());
 
-                // Calculate automatic lowest price
+                // Calculate automatic lowest price (winner classification ALWAYS preserved)
                 const lowestPrice =
                   quotedRows.length > 0
                     ? Math.min(...quotedRows.map((r) => r.price))
                     : Infinity;
                 const lowestPriceRow = quotedRows.find((r) => r.price === lowestPrice);
+                const lowestWinnerSupplierId = lowestPriceRow?.supplierId;
 
-                // Determine winner: user manual choice if set and valid, else lowest price
+                // Sort strictly by price ascending: 1º (lowest price), 2º, 3º...
+                const sortedQuotedRows = [...quotedRows].sort((a, b) => a.price - b.price);
+
+                // Resolve manual selections (1, 2, 3+ suppliers) preserving compatibility
                 const manualWinnersMap = getLocal<Record<string, any>>(STORAGE_KEYS.MANUAL_WINNERS, {});
                 const localManual = manualWinnersMap[p.id];
-                const manualChosenId = p.fornecedorEscolhidoId || (localManual?.isManualSelection ? localManual.supplierId : undefined);
-                const manualChosenRow = manualChosenId
-                  ? quotedRows.find((r) => r.supplierId === manualChosenId)
-                  : null;
+                const selectedAllocations = getProductManualAllocations(p, localManual);
+                const selectedMap = new Map(selectedAllocations.map((a) => [a.supplierId, a]));
 
-                // Caso especial (Requisito 6): Fornecedor escolhido manualmente deixou de ter cotação válida
-                const hasManualConfig = Boolean(
-                  (manualChosenId && (p.isManualSelection || localManual?.isManualSelection))
+                const validSelectedAllocations = selectedAllocations.filter((a) =>
+                  quotedRows.some((r) => r.supplierId === a.supplierId)
                 );
-                const manualSupplierLostQuote = Boolean(hasManualConfig && !manualChosenRow);
 
-                let winnerSupplierId: string | undefined;
-                let isCustomChoice = false;
+                const hasManualSelections = validSelectedAllocations.length > 0;
+                const hasSplitSelection = validSelectedAllocations.length >= 2;
+                const targetTotalQty = Math.max(0, Number(p.quantidade) || 0);
 
-                if (manualChosenRow) {
-                  // Prioridade 1: Escolha manual com cotação válida tem precedência absoluta sobre menor preço
-                  winnerSupplierId = manualChosenId;
-                  isCustomChoice = true;
-                } else {
-                  // Prioridade 2: Regra de menor preço automático
-                  winnerSupplierId = lowestPriceRow?.supplierId;
-                  isCustomChoice = false;
-                }
+                const getAllocBuyQty = (supplierId: string, fallbackSupplierQty: number): number => {
+                  const pairKey = `${p.id}__${supplierId}`;
+                  if (orderQuantities[pairKey] !== undefined) {
+                    return Math.max(0, Number(orderQuantities[pairKey]) || 0);
+                  }
+                  const alloc = selectedMap.get(supplierId);
+                  if (alloc?.quantidadeCompra !== undefined) {
+                    return Math.max(0, Number(alloc.quantidadeCompra) || 0);
+                  }
+                  if (!hasSplitSelection && p.quantidadePedido !== undefined) {
+                    return Math.max(0, Number(p.quantidadePedido) || 0);
+                  }
+                  return targetTotalQty > 0 ? targetTotalQty : fallbackSupplierQty;
+                };
 
-                // Sort: winner in 1st place, followed by remaining ordered by price ascending
-                const sortedQuotedRows = [...quotedRows].sort((a, b) => {
-                  const aIsWinner = a.supplierId === winnerSupplierId;
-                  const bIsWinner = b.supplierId === winnerSupplierId;
-                  if (aIsWinner) return -1;
-                  if (bIsWinner) return 1;
-                  return a.price - b.price;
-                });
+                const totalDistributedQty = validSelectedAllocations.reduce((sum, alloc) => {
+                  const qRow = quotedRows.find((r) => r.supplierId === alloc.supplierId);
+                  return sum + getAllocBuyQty(alloc.supplierId, qRow?.quantidade || 1);
+                }, 0);
 
-                const winnerRow = sortedQuotedRows.find(
-                  (r) => r.supplierId === winnerSupplierId
-                );
+                const diffQty = targetTotalQty > 0 ? totalDistributedQty - targetTotalQty : 0;
 
                 return (
                   <div
                     key={p.id}
-                    className={`p-3.5 sm:p-4 bg-white rounded-2xl border shadow-2xs space-y-3 transition-all ${
-                      isCustomChoice
+                    data-disputa-product-id={p.id}
+                    className={`relative p-3.5 sm:p-4 bg-white rounded-2xl border shadow-2xs space-y-3 transition-all ${
+                      hasManualSelections
                         ? 'border-emerald-300 ring-1 ring-emerald-400/20'
                         : 'border-slate-200'
                     }`}
                   >
+                    {/* Numeração sequencial discreta no canto superior esquerdo */}
+                    <span
+                      className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200/90 ring-2 ring-white text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
+                      aria-hidden="true"
+                    >
+                      {prodIdx + 1}
+                    </span>
+
                     {/* Header do Produto */}
                     <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
                         {/* Imagem do Produto com clique para ampliar */}
                         {(() => {
                           const productPhoto = getProductPhoto(p);
@@ -1806,68 +2041,68 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                           );
                         })()}
 
-                        <div>
+                        <div className="min-w-0 flex-1">
                           <h4 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
                             {p.nome}
                           </h4>
-                          <span className="text-[11px] text-slate-500">
-                            Qtd: <strong className="text-slate-700">{p.quantidade} {p.unidade}</strong>
-                            {p.marca && ` • Marca solicitada: ${p.marca}`}
-                          </span>
-                        </div>
-                      </div>
-
-                      {winnerRow && (
-                        <div className="text-right shrink-0">
-                          <span className="text-[9.5px] uppercase font-bold text-slate-400 block">
-                            {isCustomChoice ? 'Vencedor Escolhido' : 'Melhor Preço'}
-                          </span>
-                          <span className="text-xs sm:text-sm font-black text-emerald-700 flex items-center justify-end gap-1">
-                            <Trophy className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                            {winnerRow.supplierName}: {formatCurrency(winnerRow.price)}
-                          </span>
-                          {/* Opção Desfazer Escolha Manual (Requisito 5) */}
-                          {isCustomChoice && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleUndoWinner(p.id);
-                              }}
-                              className="mt-1 px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-800 text-[10px] font-bold flex items-center gap-1 ml-auto transition-colors cursor-pointer shadow-2xs"
-                              title="Remover escolha manual e voltar ao menor preço automático"
-                            >
-                              <RotateCcw className="w-2.5 h-2.5 text-slate-400" />
-                              <span>Voltar ao menor preço</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Alerta de Caso Especial (Requisito 6): Fornecedor escolhido manualmente perdeu a cotação válida */}
-                    {manualSupplierLostQuote && (
-                      <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start justify-between gap-3 animate-in fade-in">
-                        <div className="flex items-start gap-2">
-                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                          <div className="text-xs">
-                            <strong className="block font-bold">Cotação do Escolhido Indisponível:</strong>
-                            <p className="text-[11px] text-amber-800 mt-0.5 leading-snug">
-                              O fornecedor anteriormente escolhido ({p.fornecedorEscolhidoNome || localManual?.supplierName || 'selecionado'}) não possui cotação com valor ativo para este produto. O sistema voltou temporariamente para o critério de menor preço.
-                            </p>
+                          <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                            <span className="text-[11px] text-slate-500">
+                              Qtd: <strong className="text-slate-700">{p.quantidade} {p.unidade}</strong>
+                            </span>
+                            {hasManualSelections && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                {validSelectedAllocations.length}{' '}
+                                {validSelectedAllocations.length === 1 ? 'selecionado' : 'selecionados'}
+                              </span>
+                            )}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleUndoWinner(p.id)}
-                          className="px-2.5 py-1 rounded-xl bg-amber-200 hover:bg-amber-300 text-amber-950 font-bold text-[11px] shrink-0 transition-colors cursor-pointer"
-                        >
-                          Limpar Escolha
-                        </button>
+                      </div>
+                    </div>
+
+                    {/* Controle visual de distribuição de quantidades quando 2+ fornecedores estão selecionados */}
+                    {hasSplitSelection && (
+                      <div
+                        className={`px-3 py-2 rounded-xl border text-[11px] flex items-center justify-between gap-2 flex-wrap ${
+                          targetTotalQty === 0
+                            ? 'bg-blue-50/80 border-blue-200 text-blue-900'
+                            : diffQty === 0
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                            : diffQty < 0
+                            ? 'bg-amber-50 border-amber-300 text-amber-900'
+                            : 'bg-rose-50 border-rose-300 text-rose-900'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-semibold">
+                          <span>
+                            Distribuído:{' '}
+                            <strong className="font-black">
+                              {totalDistributedQty}
+                              {targetTotalQty > 0 ? ` de ${targetTotalQty}` : ''} {p.unidade}
+                            </strong>
+                          </span>
+                        </div>
+                        {targetTotalQty > 0 && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                              diffQty === 0
+                                ? 'bg-emerald-600 text-white'
+                                : diffQty < 0
+                                ? 'bg-amber-200 text-amber-950'
+                                : 'bg-rose-200 text-rose-950'
+                            }`}
+                          >
+                            {diffQty === 0
+                              ? 'Distribuição completa'
+                              : diffQty < 0
+                              ? `Faltam ${Math.abs(diffQty)} ${p.unidade}`
+                              : `Excede ${diffQty} ${p.unidade}`}
+                          </span>
+                        )}
                       </div>
                     )}
 
-                    {/* Feedback Visual de Salvamento / Sucesso / Erro (Requisito 4) */}
+                    {/* Feedback Visual de Salvamento / Sucesso / Erro */}
                     {winnerSavingMap[p.id] && (
                       <div
                         className={`p-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2 animate-in fade-in duration-150 ${
@@ -1890,14 +2125,14 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                           )}
                           <span>
                             {winnerSavingMap[p.id].status === 'saving'
-                              ? 'Salvando escolha no banco de dados...'
-                              : winnerSavingMap[p.id].message || 'Escolha salva'}
+                              ? winnerSavingMap[p.id].message || 'Salvando seleção no banco de dados...'
+                              : winnerSavingMap[p.id].message || 'Seleção salva'}
                           </span>
                         </div>
                       </div>
                     )}
 
-                    {/* Compare only suppliers who quoted, winner 1st, allow selecting any */}
+                    {/* Ranking de fornecedores cotados: 1º (menor preço) sempre preservado, múltipla seleção independente */}
                     <div className="pt-2 border-t border-slate-100 space-y-2">
                       {sortedQuotedRows.length === 0 ? (
                         <div className="p-3 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-center text-xs text-slate-400">
@@ -1905,111 +2140,157 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                         </div>
                       ) : (
                         sortedQuotedRows.map((r, idx) => {
-                          const isWinner = r.supplierId === winnerSupplierId;
+                          const isLowestWinner = r.supplierId === lowestWinnerSupplierId;
+                          const isSelected = selectedMap.has(r.supplierId);
+                          const isSavingThisRow =
+                            winnerSavingMap[p.id]?.status === 'saving' &&
+                            winnerSavingMap[p.id]?.targetSupplierId === r.supplierId;
 
                           return (
                             <div
                               key={r.supplierId}
-                              className={`p-2.5 sm:p-3 rounded-xl border flex items-center justify-between gap-2.5 transition-all ${
-                                isWinner
+                              className={`p-2.5 sm:p-3 rounded-xl border flex flex-col gap-1 transition-all ${
+                                isSelected
                                   ? 'bg-emerald-50/95 border-emerald-400 ring-2 ring-emerald-500/25 shadow-xs'
+                                  : isLowestWinner
+                                  ? 'bg-amber-50/45 border-amber-300/90 shadow-2xs'
                                   : 'bg-slate-50/80 hover:bg-blue-50/70 border-slate-200 hover:border-blue-300 text-slate-700'
                               }`}
                             >
-                              {/* Left: Rank badge, Name, Tag */}
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <div
-                                  className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-[11px] font-black ${
-                                    isWinner
-                                      ? 'bg-emerald-600 text-white shadow-xs'
-                                      : 'bg-slate-200/90 text-slate-600'
-                                  }`}
-                                >
-                                  {idx + 1}º
+                              <div className="flex items-center justify-between gap-2.5">
+                                {/* Left: Rank badge, Name, Winner/Selected tags */}
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div
+                                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-[11px] font-black ${
+                                      isSelected
+                                        ? 'bg-emerald-600 text-white shadow-xs'
+                                        : isLowestWinner
+                                        ? 'bg-amber-500 text-white shadow-xs'
+                                        : 'bg-slate-200/90 text-slate-600'
+                                    }`}
+                                  >
+                                    {idx + 1}º
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span
+                                        className={`text-xs truncate ${
+                                          isSelected || isLowestWinner
+                                            ? 'font-black text-slate-900'
+                                            : 'font-semibold text-slate-800'
+                                        }`}
+                                      >
+                                        {r.supplierName}:
+                                      </span>
+                                      {isLowestWinner && (
+                                        <span
+                                          className={`px-2 py-0.5 rounded-full text-[9.5px] font-black border flex items-center gap-1 ${
+                                            isSelected
+                                              ? 'bg-emerald-200/80 text-emerald-900 border-emerald-300'
+                                              : 'bg-amber-100 text-amber-900 border-amber-300'
+                                          }`}
+                                        >
+                                          <Trophy className="w-2.5 h-2.5 text-amber-600" />
+                                          1º Lugar (Menor Preço)
+                                        </span>
+                                      )}
+                                      {isSelected && !isLowestWinner && (
+                                        <span className="px-2 py-0.5 rounded-full text-[9.5px] font-black bg-emerald-200/80 text-emerald-900 border border-emerald-300 flex items-center gap-1">
+                                          <Check className="w-2.5 h-2.5 text-emerald-700" />
+                                          Selecionado
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
                                 </div>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
+
+                                {/* Right: Price & Multi-Select Toggle Button */}
+                                <div className="text-right shrink-0 flex items-center gap-2.5">
+                                  <div>
                                     <span
-                                      className={`text-xs truncate ${
-                                        isWinner
-                                          ? 'font-black text-slate-900'
-                                          : 'font-semibold text-slate-800'
+                                      className={`text-xs sm:text-sm font-black block ${
+                                        isSelected
+                                          ? 'text-emerald-700'
+                                          : isLowestWinner
+                                          ? 'text-amber-800'
+                                          : 'text-slate-800'
                                       }`}
                                     >
-                                      {r.supplierName}:
+                                      {formatCurrency(r.price)}
                                     </span>
-                                    {isWinner && (
-                                      <span className="px-2 py-0.5 rounded-full text-[9.5px] font-black bg-emerald-200/80 text-emerald-900 border border-emerald-300 flex items-center gap-1">
-                                        <Trophy className="w-2.5 h-2.5 text-amber-600" />
-                                        {isCustomChoice
-                                          ? 'Vencedor Escolhido'
-                                          : '1º Lugar (Menor Preço)'}
-                                      </span>
-                                    )}
                                   </div>
-                                  {r.ma && (
-                                    <span className="text-[10px] text-slate-500 font-medium block">
-                                      Marca: {r.ma}
-                                    </span>
+
+                                  {isSelected ? (
+                                    <button
+                                      type="button"
+                                      disabled={isSavingThisRow}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        e.currentTarget.blur();
+                                        handleChooseWinner(
+                                          p.id,
+                                          r.supplierId,
+                                          r.price,
+                                          r.supplierName,
+                                          r.quantidade,
+                                          true
+                                        );
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-rose-600 text-white text-[11px] font-black transition-all cursor-pointer shadow-xs flex items-center gap-1 disabled:opacity-50"
+                                      title="Clique para remover a seleção deste fornecedor"
+                                    >
+                                      {isSavingThisRow ? (
+                                        <>
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                          <span>Removendo...</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <CheckCircle2 className="w-3.5 h-3.5" />
+                                          <span>Selecionado</span>
+                                          <X className="w-3 h-3 opacity-85 ml-0.5" />
+                                        </>
+                                      )}
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isSavingThisRow}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        e.currentTarget.blur();
+                                        handleChooseWinner(
+                                          p.id,
+                                          r.supplierId,
+                                          r.price,
+                                          r.supplierName,
+                                          r.quantidade,
+                                          false
+                                        );
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-blue-600 hover:text-white hover:border-blue-600 text-slate-700 text-[11px] font-bold transition-all cursor-pointer shadow-2xs flex items-center gap-1.5 disabled:opacity-50"
+                                    >
+                                      {isSavingThisRow ? (
+                                        <>
+                                          <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
+                                          <span>Salvando...</span>
+                                        </>
+                                      ) : (
+                                        <span>Escolher</span>
+                                      )}
+                                    </button>
                                   )}
                                 </div>
                               </div>
 
-                              {/* Right: Price & Selection action */}
-                              <div className="text-right shrink-0 flex items-center gap-2.5">
-                                <div>
-                                  <span
-                                    className={`text-xs sm:text-sm font-black block ${
-                                      isWinner
-                                        ? 'text-emerald-700'
-                                        : 'text-slate-800'
-                                    }`}
-                                  >
-                                    {formatCurrency(r.price)}
+                              <div className="pl-[34px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-slate-500 font-medium">
+                                <span className="shrink-0">
+                                  Qtd: <strong className="font-semibold text-slate-600">{r.quantidade}</strong>
+                                </span>
+                                {r.ma && (
+                                  <span className="break-words">
+                                    • Marca: {r.ma}
                                   </span>
-                                </div>
-
-                                {isWinner ? (
-                                  <div className="flex items-center gap-1.5">
-                                    <div className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-black shadow-xs">
-                                      <CheckCircle2 className="w-3.5 h-3.5" />
-                                      <span className="hidden sm:inline">Vencedor</span>
-                                    </div>
-                                    {/* Opção Desfazer para o vencedor escolhido (Requisito 5) */}
-                                    {isCustomChoice && (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleUndoWinner(p.id);
-                                        }}
-                                        className="px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 text-[10.5px] font-bold transition-all cursor-pointer shadow-2xs"
-                                        title="Remover escolha manual e voltar ao menor preço"
-                                      >
-                                        Desfazer
-                                      </button>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    disabled={winnerSavingMap[p.id]?.status === 'saving'}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleChooseWinner(p.id, r.supplierId, r.price, r.supplierName);
-                                    }}
-                                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-blue-600 hover:text-white hover:border-blue-600 text-slate-700 text-[11px] font-bold transition-all cursor-pointer shadow-2xs flex items-center gap-1.5 disabled:opacity-50"
-                                  >
-                                    {winnerSavingMap[p.id]?.status === 'saving' &&
-                                    winnerSavingMap[p.id]?.targetSupplierId === r.supplierId ? (
-                                      <>
-                                        <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
-                                        <span>Salvando...</span>
-                                      </>
-                                    ) : (
-                                      <span>Escolher</span>
-                                    )}
-                                  </button>
                                 )}
                               </div>
                             </div>
@@ -2177,119 +2458,113 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 </div>
               ) : (
                 wonItemsForActiveSupplier.map((item, idx) => {
-                  const qtyToBuy =
-                    orderQuantities[item.product.id] !== undefined
-                      ? orderQuantities[item.product.id]
-                      : item.supplierQty;
+                  const qtyToBuy = activeOrderSupplier
+                    ? resolveOrderItemQty(item, activeOrderSupplier.id)
+                    : item.supplierQty;
                   const subtotal = item.price * qtyToBuy;
 
                   return (
                     <div
-                      key={item.product.id}
+                      key={`${item.product.id}_${activeOrderSupplier?.id || 'sup'}`}
                       className="p-4 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-2.5"
                     >
-                      {/* Top: Número, Nome do Produto e Stepper de Quantidade */}
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <span className="w-6 h-6 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center text-xs font-black shrink-0 mt-0.5">
-                            {idx + 1}
-                          </span>
-                          {/* Foto do Produto */}
-                          {(() => {
-                            const itemPhoto = getProductPhoto(item.product);
-                            return (
-                              <div
-                                onClick={() => {
-                                  if (itemPhoto) {
-                                    setPreviewImage({ url: itemPhoto, title: item.product.nome });
-                                  }
-                                }}
-                                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 overflow-hidden shadow-2xs relative group select-none ${
-                                  itemPhoto
-                                    ? 'border-slate-300 bg-white cursor-pointer hover:ring-2 hover:ring-blue-400'
-                                    : 'border-dashed border-slate-200 bg-slate-50/80'
-                                }`}
-                                title={itemPhoto ? 'Clique para ampliar foto' : 'Sem foto'}
-                              >
-                                {itemPhoto ? (
-                                  <>
-                                    <img
-                                      src={itemPhoto}
-                                      alt={item.product.nome}
-                                      className="w-full h-full object-cover rounded-xl"
-                                    />
-                                    <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-xl">
-                                      <Eye className="w-3.5 h-3.5 text-white drop-shadow" />
-                                    </div>
-                                  </>
-                                ) : (
-                                  <Package className="w-4 h-4 text-slate-300 stroke-[1.6]" />
-                                )}
-                              </div>
-                            );
-                          })()}
-                          <div className="min-w-0">
-                            <h4 className="text-sm font-bold text-slate-900 leading-snug">
-                              {item.product.nome}
-                            </h4>
-                            <div className="text-[11px] text-blue-700 font-bold mt-0.5">
-                              Qtd informada pelo fornecedor: {item.supplierQty} {item.product.unidade}
+                      {/* Top: Número, Foto e Nome do Produto */}
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <span className="w-6 h-6 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center text-xs font-black shrink-0 mt-0.5">
+                          {idx + 1}
+                        </span>
+                        {/* Foto do Produto */}
+                        {(() => {
+                          const itemPhoto = getProductPhoto(item.product);
+                          return (
+                            <div
+                              onClick={() => {
+                                if (itemPhoto) {
+                                  setPreviewImage({ url: itemPhoto, title: item.product.nome });
+                                }
+                              }}
+                              className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 overflow-hidden shadow-2xs relative group select-none ${
+                                itemPhoto
+                                  ? 'border-slate-300 bg-white cursor-pointer hover:ring-2 hover:ring-blue-400'
+                                  : 'border-dashed border-slate-200 bg-slate-50/80'
+                              }`}
+                              title={itemPhoto ? 'Clique para ampliar foto' : 'Sem foto'}
+                            >
+                              {itemPhoto ? (
+                                <>
+                                  <img
+                                    src={itemPhoto}
+                                    alt={item.product.nome}
+                                    className="w-full h-full object-cover rounded-xl"
+                                  />
+                                  <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-xl">
+                                    <Eye className="w-3.5 h-3.5 text-white drop-shadow" />
+                                  </div>
+                                </>
+                              ) : (
+                                <Package className="w-4 h-4 text-slate-300 stroke-[1.6]" />
+                              )}
                             </div>
-                          </div>
+                          );
+                        })()}
+                        <div className="min-w-0 flex-1">
+                          <h4 className="text-sm font-bold text-slate-900 leading-snug">
+                            {item.product.nome}
+                          </h4>
                         </div>
+                      </div>
 
-                        {/* Stepper QTD A COMPRAR */}
-                        <div className="text-right shrink-0">
-                          <span className="text-[9.5px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-                            QTD A COMPRAR:
+                      {/* Stepper QTD A COMPRAR (abaixo da imagem e nome) */}
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                          QTD A COMPRAR:
+                        </span>
+                        <div className="flex items-center gap-1.5 justify-end">
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateOrderQty(item.product.id, -1)}
+                            className="w-7 h-7 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center transition-colors cursor-pointer text-sm"
+                          >
+                            -
+                          </button>
+                          <input
+                            type="number"
+                            min="0"
+                            value={qtyToBuy}
+                            onFocus={(e) => {
+                              const target = e.currentTarget;
+                              setTimeout(() => {
+                                try {
+                                  target.select();
+                                } catch {}
+                              }, 50);
+                            }}
+                            onClick={(e) => {
+                              const target = e.currentTarget;
+                              setTimeout(() => {
+                                try {
+                                  target.select();
+                                } catch {}
+                              }, 50);
+                            }}
+                            onChange={(e) =>
+                              handleSetOrderQty(
+                                item.product.id,
+                                parseInt(e.target.value) || 0
+                              )
+                            }
+                            className="w-12 h-7 rounded-lg border border-slate-300 bg-white text-center font-bold text-xs text-slate-900 focus:border-blue-600 outline-hidden"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateOrderQty(item.product.id, 1)}
+                            className="w-7 h-7 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center transition-colors cursor-pointer text-sm"
+                          >
+                            +
+                          </button>
+                          <span className="text-xs font-semibold text-slate-600 min-w-[20px] text-left">
+                            {item.product.unidade}
                           </span>
-                          <div className="flex items-center gap-1.5 justify-end">
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateOrderQty(item.product.id, -1)}
-                              className="w-7 h-7 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center transition-colors cursor-pointer text-sm"
-                            >
-                              -
-                            </button>
-                            <input
-                              type="number"
-                              min="0"
-                              value={qtyToBuy}
-                              onFocus={(e) => {
-                                const target = e.currentTarget;
-                                setTimeout(() => {
-                                  try {
-                                    target.select();
-                                  } catch {}
-                                }, 50);
-                              }}
-                              onClick={(e) => {
-                                const target = e.currentTarget;
-                                setTimeout(() => {
-                                  try {
-                                    target.select();
-                                  } catch {}
-                                }, 50);
-                              }}
-                              onChange={(e) =>
-                                handleSetOrderQty(
-                                  item.product.id,
-                                  parseInt(e.target.value) || 0
-                                )
-                              }
-                              className="w-12 h-7 rounded-lg border border-slate-300 bg-white text-center font-bold text-xs text-slate-900 focus:border-blue-600 outline-hidden"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateOrderQty(item.product.id, 1)}
-                              className="w-7 h-7 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center transition-colors cursor-pointer text-sm"
-                            >
-                              +
-                            </button>
-                            <span className="text-xs font-semibold text-slate-600 min-w-[20px] text-left">
-                              {item.product.unidade}
-                            </span>
-                          </div>
                         </div>
                       </div>
 
@@ -2306,24 +2581,31 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                       {/* Bottom: Marca, Badge Menor Preço/Escolhido e Quantidades */}
                       <div className="text-[11px] text-slate-500 space-y-1 pt-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span>
-                            Marca: <strong className="text-slate-700">{item.ma || item.product.marca || 'Conforme cotação'}</strong>
-                          </span>
+                          {Boolean(item.ma && item.ma.trim()) && (
+                            <span>
+                              Marca: <strong className="text-slate-700">{item.ma!.trim()}</strong>
+                            </span>
+                          )}
                           {item.isLowestPrice ? (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
                               🏅 Menor Preço
                             </span>
                           ) : item.isManualChoice ? (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 flex items-center gap-1">
-                              🏆 Escolhido
+                              🏆 Selecionado
                             </span>
                           ) : null}
+                          {item.isSplitOrder && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                              Dividido ({item.splitCount} fornecedores)
+                            </span>
+                          )}
                         </div>
                         <div className="text-[10.5px] text-slate-500">
                           Qtd informada pelo fornecedor: <strong className="text-slate-700">{item.supplierQty} {item.product.unidade}</strong>
                         </div>
                         <div className="text-[10.5px] text-slate-400">
-                          Estoque Atual: {item.product.quantidade} {item.product.unidade}
+                          Qtd necessária no produto: {item.product.quantidade} {item.product.unidade}
                         </div>
                       </div>
                     </div>

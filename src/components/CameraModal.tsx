@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, RefreshCw, X, Check, AlertCircle, Sparkles, Smartphone, Image as ImageIcon } from 'lucide-react';
-import { compressImage } from '../utils/imageUtils';
+import { compressImageToBlob } from '../utils/imageUtils';
 
 interface CameraModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCapture: (photoDataUrl: string) => void;
+  onCapture: (previewUrl: string, blob?: Blob) => void;
   title?: string;
 }
 
@@ -22,7 +22,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
-  const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
+  const [capturedPhoto, setCapturedPhoto] = useState<{ previewUrl: string; blob: Blob } | null>(null);
   const [isLoadingCamera, setIsLoadingCamera] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [flashActive, setFlashActive] = useState(false);
@@ -193,14 +193,18 @@ export const CameraModal: React.FC<CameraModalProps> = ({
     ctx.drawImage(video, 0, 0, videoWidth, videoHeight);
 
     try {
-      const rawDataUrl = canvas.toDataURL('image/jpeg', 0.85);
-      // Compress and optimize for storage
-      const optimized = await compressImage(rawDataUrl, 640, 640, 0.70);
-      setCapturedPhoto(optimized);
-    } catch (err) {
+      const rawBlob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9)
+      );
+      if (!rawBlob) {
+        setCameraError('Não foi possível capturar a imagem da câmera.');
+        return;
+      }
+      const compressed = await compressImageToBlob(rawBlob, 800, 800, 0.7);
+      setCapturedPhoto({ previewUrl: compressed.previewUrl, blob: compressed.blob });
+    } catch (err: any) {
       console.warn('Error compressing photo:', err);
-      const fallback = canvas.toDataURL('image/jpeg', 0.65);
-      setCapturedPhoto(fallback);
+      setCameraError(err?.message || 'Erro ao processar a foto capturada. Tente novamente.');
     }
   };
 
@@ -212,13 +216,22 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   // Confirm and use current photo
   const handleConfirmPhoto = () => {
     if (capturedPhoto) {
-      onCapture(capturedPhoto);
-      handleClose();
+      const { previewUrl, blob } = capturedPhoto;
+      stopStream();
+      setCapturedPhoto(null);
+      setCameraError(null);
+      onCapture(previewUrl, blob);
+      onClose();
     }
   };
 
   // Retake photo
   const handleRetakePhoto = () => {
+    if (capturedPhoto?.previewUrl?.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(capturedPhoto.previewUrl);
+      } catch {}
+    }
     setCapturedPhoto(null);
   };
 
@@ -227,17 +240,16 @@ export const CameraModal: React.FC<CameraModalProps> = ({
     const file = e.target.files?.[0];
     if (file) {
       try {
-        const compressed = await compressImage(file, 640, 640, 0.70);
-        setCapturedPhoto(compressed);
-      } catch (err) {
+        const compressed = await compressImageToBlob(file, 800, 800, 0.7);
+        if (capturedPhoto?.previewUrl?.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(capturedPhoto.previewUrl);
+          } catch {}
+        }
+        setCapturedPhoto({ previewUrl: compressed.previewUrl, blob: compressed.blob });
+      } catch (err: any) {
         console.warn('Error processing native file:', err);
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          if (typeof reader.result === 'string') {
-            setCapturedPhoto(reader.result);
-          }
-        };
-        reader.readAsDataURL(file);
+        setCameraError(err?.message || 'Erro ao comprimir a imagem selecionada.');
       }
       e.target.value = '';
     }
@@ -245,6 +257,11 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 
   const handleClose = () => {
     stopStream();
+    if (capturedPhoto?.previewUrl?.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(capturedPhoto.previewUrl);
+      } catch {}
+    }
     setCapturedPhoto(null);
     setCameraError(null);
     onClose();
@@ -293,7 +310,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
             /* Photo Review Mode */
             <div className="relative w-full h-full flex items-center justify-center bg-black p-2">
               <img
-                src={capturedPhoto}
+                src={capturedPhoto.previewUrl}
                 alt="Foto capturada do produto"
                 className="max-w-full max-h-[460px] object-contain rounded-xl"
               />
