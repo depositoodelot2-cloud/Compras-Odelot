@@ -25,7 +25,7 @@ interface CatalogModalProps {
     item: CatalogProduct,
     quantidade: number,
     prioridade: Priority
-  ) => void;
+  ) => void | Promise<boolean>;
   onSaveToCatalog: (item: Omit<CatalogProduct, 'id'>) => void;
 }
 
@@ -57,18 +57,23 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
       c.fabricaSugerida.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  const handleQuickAdd = (item: CatalogProduct) => {
+  const handleQuickAdd = async (item: CatalogProduct) => {
+    if (!activeList?.id) return;
     if (isAddingRef.current[item.id]) return;
     isAddingRef.current[item.id] = true;
-    setTimeout(() => {
-      delete isAddingRef.current[item.id];
-    }, 1500);
-
-    onAddFromCatalog(item, 1, item.prioridadePadrao || 'cotacao');
-    setAddedItemIds((prev) => ({ ...prev, [item.id]: true }));
-    setTimeout(() => {
-      setAddedItemIds((prev) => ({ ...prev, [item.id]: false }));
-    }, 1500);
+    try {
+      const added = await onAddFromCatalog(item, 1, item.prioridadePadrao || 'cotacao');
+      if (added !== false) {
+        setAddedItemIds((prev) => ({ ...prev, [item.id]: true }));
+        setTimeout(() => {
+          setAddedItemIds((prev) => ({ ...prev, [item.id]: false }));
+        }, 1500);
+      }
+    } finally {
+      setTimeout(() => {
+        delete isAddingRef.current[item.id];
+      }, 600);
+    }
   };
 
   const handleCreateCatalogItem = (e: React.FormEvent) => {

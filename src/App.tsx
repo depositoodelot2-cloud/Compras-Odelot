@@ -32,7 +32,7 @@ import {
   onAuthStateChanged,
   logoutFirebase,
   FirebaseUser,
-  syncAllLocalToFirestore,
+  flushPendingWritesToFirestore,
   db,
   doc,
   getDoc,
@@ -144,6 +144,8 @@ export default function App() {
   const [quotes, setQuotes] = useState<SupplierQuote[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [catalog, setCatalog] = useState<CatalogProduct[]>([]);
+  const catalogRef = useRef<CatalogProduct[]>([]);
+  catalogRef.current = catalog;
   
   // Firebase Auth & Current Logged In User
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -1029,8 +1031,8 @@ export default function App() {
           saveDocument('users', STORAGE_KEYS.USERS, newProfile);
         }
 
-        // Sincroniza dados locais com Firestore após autenticação válida
-        syncAllLocalToFirestore().catch(() => {});
+        // Envia apenas eventuais alterações locais pendentes ao Firestore sem reescrever o banco inteiro
+        flushPendingWritesToFirestore().catch(() => {});
       }
     });
 
@@ -1446,23 +1448,31 @@ export default function App() {
     saveToCatalog?: boolean,
     pendingPhotoBlob?: Blob | null
   ) => {
-    const existingProd = productData.id ? products.find((p) => p.id === productData.id) : undefined;
+    const targetListaId = productData.listaId || activeList?.id || activeListId || lists[0]?.id || '';
+    if (!targetListaId) {
+      throw new Error('Nenhuma lista de compras selecionada para salvar o item.');
+    }
+
+    const currentProducts = productsRef.current;
+    const existingProd = productData.id
+      ? currentProducts.find((p) => p.id === productData.id)
+      : undefined;
     const isEdit = !!existingProd;
     const safeFotoUrl = isBlobImageUrl(productData.fotoUrl) ? '' : productData.fotoUrl;
 
     const finalProduct: ProductItem = {
-      id: productData.id || `prod-${Date.now()}`,
-      listaId: productData.listaId,
+      id: productData.id || `prod-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      listaId: targetListaId,
       nome: capitalizeWords(productData.nome.trim()),
       marca: productData.marca,
       unidade: productData.unidade,
       quantidade: productData.quantidade,
-      prioridade: productData.prioridade,
+      prioridade: productData.prioridade || 'cotacao',
       criadoPor: productData.criadoPor,
       criadoEm: isEdit
         ? existingProd?.criadoEm || new Date().toISOString()
         : new Date().toISOString(),
-      status: productData.status,
+      status: productData.status || existingProd?.status || 'pendente',
       observacao: productData.observacao,
       codigoBarras: productData.codigoBarras,
       fotoUrl: safeFotoUrl,
@@ -1476,12 +1486,23 @@ export default function App() {
       fornecedoresSelecionados: existingProd?.fornecedoresSelecionados,
     };
 
+    // Atualiza estado e ref imediatamente para resposta instantânea na Lista de Compras
+    setProducts((prev) => {
+      const idx = prev.findIndex((p) => p.id === finalProduct.id);
+      const next =
+        idx >= 0
+          ? prev.map((p) => (p.id === finalProduct.id ? finalProduct : p))
+          : [finalProduct, ...prev];
+      productsRef.current = next;
+      return next;
+    });
+
     // Se a foto antiga estava em produtos/ no Storage e foi removida ou trocada para outro caminho, apaga a antiga
     if (existingProd?.fotoUrl && isFirebaseStorageUrl(existingProd.fotoUrl)) {
       const oldPath = extractStoragePathFromUrl(existingProd.fotoUrl);
       const newPath = extractStoragePathFromUrl(finalProduct.fotoUrl);
-      const isStillUsedInCatalog = catalog.some((c) => c.fotoUrl === existingProd.fotoUrl);
-      const isStillUsedElsewhere = products.some(
+      const isStillUsedInCatalog = catalogRef.current.some((c) => c.fotoUrl === existingProd.fotoUrl);
+      const isStillUsedElsewhere = currentProducts.some(
         (p) => p.id !== finalProduct.id && p.fotoUrl === existingProd.fotoUrl
       );
       if (
@@ -1496,19 +1517,21 @@ export default function App() {
     }
 
     await saveDocument('products', STORAGE_KEYS.PRODUCTS, finalProduct);
-    setProducts((prev) => {
-      const idx = prev.findIndex((p) => p.id === finalProduct.id);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = finalProduct;
-        return copy;
-      }
-      return [finalProduct, ...prev];
-    });
+
+    const targetListObj = lists.find((l) => l.id === targetListaId);
+    const listLabel = targetListObj?.fabrica || targetListObj?.nome || 'Lista de Compras';
+    setPurchaseToastMessage(
+      isEdit
+        ? `"${finalProduct.nome}" atualizado em "${listLabel}"!`
+        : `"${finalProduct.nome}" salvo em "${listLabel}"!`
+    );
+    setTimeout(() => {
+      setPurchaseToastMessage(null);
+    }, 3000);
 
     if (saveToCatalog) {
-      const existingCatalogItem = catalog.find(
-        (c) => c.nome.toLowerCase() === finalProduct.nome.toLowerCase()
+      const existingCatalogItem = catalogRef.current.find(
+        (c) => c.nome.toLowerCase().trim() === finalProduct.nome.toLowerCase().trim()
       );
       const catId = existingCatalogItem?.id || `cat-${Date.now()}`;
       let catalogFotoUrl = finalProduct.fotoUrl;
@@ -1526,21 +1549,21 @@ export default function App() {
         nome: finalProduct.nome,
         marcaPadrao: finalProduct.marca,
         unidadePadrao: finalProduct.unidade,
-        fabricaSugerida: activeList.fabrica,
+        fabricaSugerida: targetListObj?.fabrica || activeList.fabrica,
         prioridadePadrao: finalProduct.prioridade,
         codigoBarras: finalProduct.codigoBarras,
         fotoUrl: catalogFotoUrl,
       };
-      await saveDocument('catalog', STORAGE_KEYS.CATALOG, catalogItem);
       setCatalog((prev) => {
         const idx = prev.findIndex((c) => c.id === catalogItem.id);
-        if (idx >= 0) {
-          const copy = [...prev];
-          copy[idx] = catalogItem;
-          return copy;
-        }
-        return [...prev, catalogItem];
+        const next =
+          idx >= 0
+            ? prev.map((c) => (c.id === catalogItem.id ? catalogItem : c))
+            : [...prev, catalogItem];
+        catalogRef.current = next;
+        return next;
       });
+      await saveDocument('catalog', STORAGE_KEYS.CATALOG, catalogItem);
     }
   };
 
@@ -1555,16 +1578,20 @@ export default function App() {
   };
 
   const handleConfirmPurchase = async (prod: ProductItem) => {
-    // 1. Mark as 'comprado'
+    // 1. Mark as 'comprado' immediately
     const updated: ProductItem = {
       ...prod,
       status: 'comprado',
     };
+    setProducts((prev) => {
+      const next = prev.map((p) => (p.id === prod.id ? updated : p));
+      productsRef.current = next;
+      return next;
+    });
     await saveDocument('products', STORAGE_KEYS.PRODUCTS, updated);
-    setProducts((prev) => prev.map((p) => (p.id === prod.id ? updated : p)));
 
     // 2. Guarantee it continues/is saved in the Catalog for future lists
-    const existingCatalogItem = catalog.find(
+    const existingCatalogItem = catalogRef.current.find(
       (c) =>
         c.nome.toLowerCase().trim() === prod.nome.toLowerCase().trim() ||
         (prod.codigoBarras && c.codigoBarras && c.codigoBarras === prod.codigoBarras)
@@ -1581,8 +1608,12 @@ export default function App() {
         codigoBarras: prod.codigoBarras,
         fotoUrl: prod.fotoUrl,
       };
+      setCatalog((prev) => {
+        const next = [...prev, newCatalogItem];
+        catalogRef.current = next;
+        return next;
+      });
       await saveDocument('catalog', STORAGE_KEYS.CATALOG, newCatalogItem);
-      setCatalog((prev) => [...prev, newCatalogItem]);
     } else {
       // Sync photo, barcode or details if available
       const updatedCatalogItem: CatalogProduct = {
@@ -1592,10 +1623,12 @@ export default function App() {
         marcaPadrao: prod.marca || existingCatalogItem.marcaPadrao,
         unidadePadrao: prod.unidade || existingCatalogItem.unidadePadrao,
       };
+      setCatalog((prev) => {
+        const next = prev.map((c) => (c.id === updatedCatalogItem.id ? updatedCatalogItem : c));
+        catalogRef.current = next;
+        return next;
+      });
       await saveDocument('catalog', STORAGE_KEYS.CATALOG, updatedCatalogItem);
-      setCatalog((prev) =>
-        prev.map((c) => (c.id === updatedCatalogItem.id ? updatedCatalogItem : c))
-      );
     }
 
     setPurchaseToastMessage(
@@ -1778,14 +1811,18 @@ export default function App() {
   };
 
   const handleUnmarkPurchased = async (id: string) => {
-    const prod = products.find((p) => p.id === id);
+    const prod = productsRef.current.find((p) => p.id === id);
     if (!prod) return;
     const updated: ProductItem = {
       ...prod,
       status: 'pendente',
     };
+    setProducts((prev) => {
+      const next = prev.map((p) => (p.id === id ? updated : p));
+      productsRef.current = next;
+      return next;
+    });
     await saveDocument('products', STORAGE_KEYS.PRODUCTS, updated);
-    setProducts((prev) => prev.map((p) => (p.id === id ? updated : p)));
     setPurchaseToastMessage(`"${prod.nome}" reativado na Lista de Compras.`);
     setTimeout(() => {
       setPurchaseToastMessage(null);
@@ -2084,22 +2121,22 @@ export default function App() {
       ...listData,
       criadoEm: new Date().toISOString(),
     };
-    await saveDocument('lists', STORAGE_KEYS.LISTS, newList);
     setLists((prev) => [newList, ...prev]);
-    setActiveListId(newList.id);
+    handleSelectActiveList(newList.id);
+    await saveDocument('lists', STORAGE_KEYS.LISTS, newList);
   };
 
   const handleUpdateList = async (updatedList: PurchaseList) => {
-    await saveDocument('lists', STORAGE_KEYS.LISTS, updatedList);
     setLists((prev) =>
       prev.map((l) => (l.id === updatedList.id ? updatedList : l))
     );
+    await saveDocument('lists', STORAGE_KEYS.LISTS, updatedList);
   };
 
   const handleSetPrincipalList = async (listId: string) => {
     setPrincipalListId(listId);
     setLocal(STORAGE_KEYS.PRINCIPAL_LIST, listId);
-    setActiveListId(listId);
+    handleSelectActiveList(listId);
 
     // Update isPrincipal flags across all lists and persist
     const updatedLists = lists.map((l) => ({
@@ -2109,11 +2146,8 @@ export default function App() {
     setLists(updatedLists);
     setLocal(STORAGE_KEYS.LISTS, updatedLists);
 
-    // Persist individually in firestore
     try {
-      for (const l of updatedLists) {
-        await saveDocument('lists', STORAGE_KEYS.LISTS, l);
-      }
+      await saveDocumentsBatch('lists', STORAGE_KEYS.LISTS, updatedLists);
     } catch {}
   };
 
@@ -2285,14 +2319,20 @@ export default function App() {
     quantidade: number = 1,
     prioridade?: Priority,
     targetListId?: string
-  ) => {
-    const listIdToUse = targetListId || activeList.id;
+  ): Promise<boolean> => {
+    const listIdToUse = targetListId || activeList?.id || activeListId || lists[0]?.id || '';
+    if (!listIdToUse) {
+      setPurchaseToastMessage('Selecione ou crie uma lista de compras antes de adicionar itens.');
+      setTimeout(() => setPurchaseToastMessage(null), 3500);
+      return false;
+    }
+
     const targetList = lists.find((l) => l.id === listIdToUse) || activeList;
     const cleanItemName = capitalizeWords(item.nome.trim());
     const cleanBarcode = (item.codigoBarras || '').trim();
 
-    // Check if this product is ALREADY in the target list (pending)
-    const existing = products.find((p) => {
+    // Check if this product is ALREADY in the target list (pending) using latest ref
+    const existing = productsRef.current.find((p) => {
       if (p.listaId !== listIdToUse || p.status === 'comprado') return false;
       const matchName = p.nome && p.nome.trim().toLowerCase() === cleanItemName.toLowerCase();
       const matchBarcode = Boolean(cleanBarcode && p.codigoBarras && p.codigoBarras.trim() === cleanBarcode);
@@ -2308,13 +2348,17 @@ export default function App() {
         fotoUrl: existing.fotoUrl || item.fotoUrl,
         codigoBarras: existing.codigoBarras || item.codigoBarras,
       };
+      setProducts((prev) => {
+        const next = prev.map((p) => (p.id === existing.id ? updated : p));
+        productsRef.current = next;
+        return next;
+      });
       await saveDocument('products', STORAGE_KEYS.PRODUCTS, updated);
-      setProducts((prev) => prev.map((p) => (p.id === existing.id ? updated : p)));
       setPurchaseToastMessage(
         `"${cleanItemName}" já constava na lista "${targetList.fabrica || targetList.nome}". Quantidade ajustada para ${targetQty}.`
       );
       setTimeout(() => setPurchaseToastMessage(null), 3500);
-      return;
+      return true;
     }
 
     const newProd: ProductItem = {
@@ -2337,13 +2381,22 @@ export default function App() {
       codigoBarras: item.codigoBarras,
       fotoUrl: item.fotoUrl,
     };
+    setProducts((prev) => {
+      const next = [newProd, ...prev];
+      productsRef.current = next;
+      return next;
+    });
     await saveDocument('products', STORAGE_KEYS.PRODUCTS, newProd);
-    setProducts((prev) => [newProd, ...prev]);
+    setPurchaseToastMessage(
+      `"${cleanItemName}" salvo na lista "${targetList.fabrica || targetList.nome}"!`
+    );
+    setTimeout(() => setPurchaseToastMessage(null), 3000);
+    return true;
   };
 
   // Save/update item in permanent catalog
   const handleSaveToCatalog = async (item: Omit<CatalogProduct, 'id'> & { id?: string }) => {
-    const existingCat = item.id ? catalog.find((c) => c.id === item.id) : undefined;
+    const existingCat = item.id ? catalogRef.current.find((c) => c.id === item.id) : undefined;
     const safeFotoUrl = isBlobImageUrl(item.fotoUrl) ? '' : item.fotoUrl;
 
     const catItem: CatalogProduct = {
@@ -2361,8 +2414,8 @@ export default function App() {
     if (existingCat?.fotoUrl && isFirebaseStorageUrl(existingCat.fotoUrl)) {
       const oldPath = extractStoragePathFromUrl(existingCat.fotoUrl);
       const newPath = extractStoragePathFromUrl(catItem.fotoUrl);
-      const stillUsedInProducts = products.some((p) => p.fotoUrl === existingCat.fotoUrl);
-      const stillUsedInCatalog = catalog.some(
+      const stillUsedInProducts = productsRef.current.some((p) => p.fotoUrl === existingCat.fotoUrl);
+      const stillUsedInCatalog = catalogRef.current.some(
         (c) => c.id !== catItem.id && c.fotoUrl === existingCat.fotoUrl
       );
       if (
@@ -2376,16 +2429,16 @@ export default function App() {
       }
     }
 
-    await saveDocument('catalog', STORAGE_KEYS.CATALOG, catItem);
     setCatalog((prev) => {
       const idx = prev.findIndex((c) => c.id === catItem.id);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = catItem;
-        return copy;
-      }
-      return [...prev, catItem];
+      const next =
+        idx >= 0
+          ? prev.map((c) => (c.id === catItem.id ? catItem : c))
+          : [...prev, catItem];
+      catalogRef.current = next;
+      return next;
     });
+    await saveDocument('catalog', STORAGE_KEYS.CATALOG, catItem);
   };
 
   // Delete item from permanent catalog
@@ -2428,28 +2481,34 @@ export default function App() {
 
   // Batch import products from CSV
   const handleImportProducts = async (importedList: Partial<ProductItem>[]) => {
-    for (const item of importedList) {
-      const newProd: ProductItem = {
-        id: `prod-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-        listaId: activeList.id,
-        nome: item.nome || 'Produto sem nome',
-        marca: item.marca || activeList.fabrica,
-        unidade: item.unidade || 'UN',
-        quantidade: item.quantidade || 1,
-        prioridade: item.prioridade || 'fixo',
-        criadoPor: {
-          id: currentUser?.id || 'admin',
-          nome: currentUser?.nome || 'Usuário',
-          cargo: currentUser?.cargo || 'Colaborador',
-          avatar: currentUser?.avatar || 'U',
-          cor: currentUser?.cor || '#2563eb',
-        },
-        criadoEm: new Date().toISOString(),
-        status: 'pendente',
-      };
-      await saveDocument('products', STORAGE_KEYS.PRODUCTS, newProd);
-      setProducts((prev) => [newProd, ...prev]);
-    }
+    const targetListaId = activeList?.id || activeListId || lists[0]?.id || '';
+    if (!targetListaId || importedList.length === 0) return;
+
+    const newProducts: ProductItem[] = importedList.map((item) => ({
+      id: `prod-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      listaId: targetListaId,
+      nome: capitalizeWords((item.nome || 'Produto sem nome').trim()),
+      marca: item.marca || activeList?.fabrica || 'Geral',
+      unidade: item.unidade || 'UN',
+      quantidade: item.quantidade || 1,
+      prioridade: item.prioridade || 'fixo',
+      criadoPor: {
+        id: currentUser?.id || 'admin',
+        nome: currentUser?.nome || 'Usuário',
+        cargo: currentUser?.cargo || 'Colaborador',
+        avatar: currentUser?.avatar || 'U',
+        cor: currentUser?.cor || '#2563eb',
+      },
+      criadoEm: new Date().toISOString(),
+      status: 'pendente',
+    }));
+
+    setProducts((prev) => {
+      const next = [...newProducts, ...prev];
+      productsRef.current = next;
+      return next;
+    });
+    await saveDocumentsBatch('products', STORAGE_KEYS.PRODUCTS, newProducts);
   };
 
   // Barcode scan via Camera
@@ -2502,7 +2561,7 @@ export default function App() {
         quantidade: 1,
         unidade: 'unidade(s)',
         marca: activeList?.fabrica || '',
-        comprado: false,
+        status: 'pendente',
         prioridade: 'cotacao',
         criadoEm: new Date().toISOString(),
       } as any);
@@ -2629,7 +2688,7 @@ export default function App() {
                 lists={lists}
                 activeListId={activeList?.id || ''}
                 principalListId={principalListId}
-                onSelectList={setActiveListId}
+                onSelectList={handleSelectActiveList}
                 onSetPrincipalList={handleSetPrincipalList}
                 onManageLists={() => setIsManageListsOpen(true)}
                 searchTerm={searchTerm}

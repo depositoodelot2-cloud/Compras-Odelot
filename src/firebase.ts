@@ -296,6 +296,180 @@ const STORAGE_KEYS = {
 // Espelho em memória para garantir integridade e ordem das listas mesmo se o LocalStorage atingir a cota de 5MB
 const inMemoryCollections: Record<string, any[]> = {};
 
+// Rastreamento de escritas/exclusões locais pendentes de confirmação no Firestore (evita perda em onSnapshot ou cota esgotada)
+interface PendingWriteEntry {
+  item: any;
+  syncedToFirestore: boolean;
+  failedFirestore?: boolean;
+  timestamp: number;
+}
+const pendingLocalWrites: Record<string, Map<string, PendingWriteEntry>> = {};
+const pendingLocalDeletes: Record<string, Set<string>> = {};
+
+const PENDING_WRITES_STORAGE_KEY = 'app_compras_pending_writes_v1';
+const PENDING_DELETES_STORAGE_KEY = 'app_compras_pending_deletes_v1';
+
+function hydratePendingQueues() {
+  if (typeof window === 'undefined') return;
+  try {
+    const rawWrites = localStorage.getItem(PENDING_WRITES_STORAGE_KEY);
+    if (rawWrites) {
+      const parsed = JSON.parse(rawWrites) as Record<string, Record<string, PendingWriteEntry>>;
+      Object.entries(parsed).forEach(([col, entries]) => {
+        if (!pendingLocalWrites[col]) pendingLocalWrites[col] = new Map();
+        Object.entries(entries || {}).forEach(([id, entry]) => {
+          if (entry && entry.item && entry.item.id) {
+            pendingLocalWrites[col].set(id, entry);
+          }
+        });
+      });
+    }
+  } catch {}
+  try {
+    const rawDeletes = localStorage.getItem(PENDING_DELETES_STORAGE_KEY);
+    if (rawDeletes) {
+      const parsed = JSON.parse(rawDeletes) as Record<string, string[]>;
+      Object.entries(parsed).forEach(([col, ids]) => {
+        if (Array.isArray(ids) && ids.length > 0) {
+          pendingLocalDeletes[col] = new Set(ids);
+        }
+      });
+    }
+  } catch {}
+}
+hydratePendingQueues();
+
+function persistPendingQueues() {
+  if (typeof window === 'undefined') return;
+  try {
+    const serializedWrites: Record<string, Record<string, PendingWriteEntry>> = {};
+    Object.entries(pendingLocalWrites).forEach(([col, map]) => {
+      if (map.size > 0) {
+        serializedWrites[col] = {};
+        map.forEach((entry, id) => {
+          serializedWrites[col][id] = {
+            ...entry,
+            item: sanitizeItemForLocalStorage(entry.item, false),
+          };
+        });
+      }
+    });
+    localStorage.setItem(PENDING_WRITES_STORAGE_KEY, JSON.stringify(serializedWrites));
+  } catch {}
+  try {
+    const serializedDeletes: Record<string, string[]> = {};
+    Object.entries(pendingLocalDeletes).forEach(([col, set]) => {
+      if (set.size > 0) {
+        serializedDeletes[col] = Array.from(set);
+      }
+    });
+    localStorage.setItem(PENDING_DELETES_STORAGE_KEY, JSON.stringify(serializedDeletes));
+  } catch {}
+}
+
+function trackPendingWrite(collectionName: string, item: any) {
+  if (!item || !item.id) return;
+  if (!pendingLocalWrites[collectionName]) {
+    pendingLocalWrites[collectionName] = new Map();
+  }
+  pendingLocalWrites[collectionName].set(item.id, {
+    item,
+    syncedToFirestore: false,
+    timestamp: Date.now(),
+  });
+  if (pendingLocalDeletes[collectionName]) {
+    pendingLocalDeletes[collectionName].delete(item.id);
+  }
+  persistPendingQueues();
+}
+
+function markPendingWriteSynced(collectionName: string, id: string, failed = false) {
+  const map = pendingLocalWrites[collectionName];
+  if (!map) return;
+  const entry = map.get(id);
+  if (entry) {
+    entry.syncedToFirestore = !failed;
+    entry.failedFirestore = failed;
+    persistPendingQueues();
+  }
+}
+
+function trackPendingDelete(collectionName: string, id: string) {
+  if (!id) return;
+  if (!pendingLocalDeletes[collectionName]) {
+    pendingLocalDeletes[collectionName] = new Set();
+  }
+  pendingLocalDeletes[collectionName].add(id);
+  if (pendingLocalWrites[collectionName]) {
+    pendingLocalWrites[collectionName].delete(id);
+  }
+  persistPendingQueues();
+}
+
+function mergePendingWithRemote<T extends { id: string }>(
+  collectionName: string,
+  remoteItems: T[],
+  hasPendingSnapshotWrites: boolean
+): T[] {
+  const deleteSet = pendingLocalDeletes[collectionName];
+  const writeMap = pendingLocalWrites[collectionName];
+  let queuesChanged = false;
+
+  const remoteIdSet = new Set(remoteItems.map((i) => i.id));
+  if (deleteSet && deleteSet.size > 0 && !hasPendingSnapshotWrites) {
+    Array.from(deleteSet).forEach((deletedId) => {
+      if (!remoteIdSet.has(deletedId)) {
+        deleteSet.delete(deletedId);
+        queuesChanged = true;
+      }
+    });
+  }
+
+  let filteredRemote = deleteSet && deleteSet.size > 0
+    ? remoteItems.filter((item) => !deleteSet.has(item.id))
+    : remoteItems;
+
+  if (writeMap && writeMap.size > 0) {
+    const mergedMap = new Map<string, T>(filteredRemote.map((item) => [item.id, item]));
+    const now = Date.now();
+    Array.from(writeMap.entries()).forEach(([id, entry]) => {
+      const remoteItem = mergedMap.get(id) as any;
+      if (
+        entry.syncedToFirestore &&
+        !entry.failedFirestore &&
+        !hasPendingSnapshotWrites &&
+        remoteItem
+      ) {
+        // Confirmação recebida do servidor Firestore: remove da fila de proteção após pequena janela
+        if (now - entry.timestamp > 1500) {
+          writeMap.delete(id);
+          queuesChanged = true;
+        }
+        // Mantém a versão local caso tenha foto recém-enviada que ainda está propagando
+        if (entry.item && (now - entry.timestamp <= 1500 || (!remoteItem.fotoUrl && entry.item.fotoUrl))) {
+          mergedMap.set(id, { ...remoteItem, ...entry.item } as T);
+        }
+      } else {
+        // Escrita ainda em trânsito ou em fallback local/backend: preserva sobre o snapshot
+        mergedMap.set(id, (remoteItem ? { ...remoteItem, ...entry.item } : entry.item) as T);
+      }
+    });
+    filteredRemote = Array.from(mergedMap.values());
+  }
+
+  if (queuesChanged) {
+    persistPendingQueues();
+  }
+  return filteredRemote;
+}
+
+function raceWithTimeout<T>(promise: Promise<T>, ms: number): Promise<T | 'timeout'> {
+  return Promise.race([
+    promise,
+    new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), ms)),
+  ]);
+}
+
 export function updateMemoryCache<T>(key: string, val: T[]): void {
   if (Array.isArray(val)) {
     inMemoryCollections[key] = val;
@@ -481,10 +655,15 @@ export function subscribeToProducts(
   onUpdate: (products: ProductItem[], stats: ProductStats) => void
 ): () => void {
   // 1. Notifica inicialmente com o cache em memória ou local para carregamento instantâneo
-  const cachedProducts =
+  const baseCachedProducts =
     inMemoryCollections[STORAGE_KEYS.PRODUCTS]?.length > 0
       ? inMemoryCollections[STORAGE_KEYS.PRODUCTS]
       : getLocal<ProductItem[]>(STORAGE_KEYS.PRODUCTS, []);
+  const cachedProducts = mergePendingWithRemote<ProductItem>(
+    'products',
+    baseCachedProducts || [],
+    false
+  );
   if (cachedProducts && cachedProducts.length > 0) {
     inMemoryCollections[STORAGE_KEYS.PRODUCTS] = cachedProducts;
     onUpdate(cachedProducts, calculateProductStats(cachedProducts));
@@ -514,7 +693,7 @@ export function subscribeToProducts(
           >
         >(STORAGE_KEYS.MANUAL_WINNERS, {});
 
-        const liveProducts = snapshot.docs.map((docSnap) => {
+        const rawRemoteProducts = snapshot.docs.map((docSnap) => {
           const data = docSnap.data() as ProductItem;
           const manual = manualWinnersMap[docSnap.id];
           if (manual && manual.isManualSelection) {
@@ -561,6 +740,13 @@ export function subscribeToProducts(
           };
         }) as ProductItem[];
 
+        // Protege produtos recém-salvos ou excluídos localmente que ainda não foram refletidos pelo servidor
+        const liveProducts = mergePendingWithRemote<ProductItem>(
+          'products',
+          rawRemoteProducts,
+          snapshot.metadata.hasPendingWrites
+        );
+
         // Preserva a ordem atual em memória para evitar saltos na lista durante edições (ex: escolha na Disputa)
         const existingOrderSource =
           inMemoryCollections[STORAGE_KEYS.PRODUCTS]?.length > 0
@@ -581,10 +767,10 @@ export function subscribeToProducts(
           });
         }
 
-        // Atualiza o cache local e em memória fielmente sem misturar dados fantasmas ou deletados
+        // Atualiza o cache local e em memória fielmente preservando escritas pendentes
         setLocal(STORAGE_KEYS.PRODUCTS, orderedLiveProducts);
 
-        // Calcula os totais em tempo real diretamente dos dados do Firestore
+        // Calcula os totais em tempo real diretamente dos dados sincronizados
         const stats = calculateProductStats(orderedLiveProducts);
 
         // Notifica a aplicação e recalcula todas as contagens instantaneamente
@@ -636,7 +822,11 @@ export function subscribeToCollection<T extends { id: string }>(
   onUpdate: (data: T[]) => void
 ) {
   // Inicialmente notifica com os dados locais para carregamento instantâneo
-  const localData = getLocal<T[]>(storageKey, initialData);
+  const baseLocalData = getLocal<T[]>(storageKey, initialData);
+  const localData = mergePendingWithRemote<T>(collectionName, baseLocalData, false);
+  if (localData.length > 0) {
+    inMemoryCollections[storageKey] = localData;
+  }
   onUpdate(localData);
 
   let unsubscribeFirestore = () => {};
@@ -646,17 +836,23 @@ export function subscribeToCollection<T extends { id: string }>(
     unsubscribeFirestore = onSnapshot(
       colRef,
       (snapshot) => {
-        const remoteData = snapshot.docs.map((docSnap) => ({
+        const rawRemoteData = snapshot.docs.map((docSnap) => ({
           id: docSnap.id,
           ...docSnap.data(),
         })) as T[];
+
+        const remoteData = mergePendingWithRemote<T>(
+          collectionName,
+          rawRemoteData,
+          snapshot.metadata.hasPendingWrites
+        );
 
         let mergedData = remoteData;
         if (collectionName === 'users') {
           const currentLocal = getLocal<T[]>(storageKey, initialData);
           const map = new Map<string, T>(remoteData.map((item) => [item.id, item]));
           currentLocal.forEach((item) => {
-            if (!map.has(item.id)) {
+            if (!map.has(item.id) && !pendingLocalDeletes[collectionName]?.has(item.id)) {
               map.set(item.id, item);
             }
           });
@@ -734,17 +930,17 @@ export function preparePayloadForFirestore<T>(data: T): T {
   return clean as T;
 }
 
-// Operações de escrita que gravam no Firestore, no LocalStorage e no backend
+// Operações de escrita que gravam imediatamente no cache local/memória, backend e Firestore
 export async function saveDocument<T extends { id: string }>(
   collectionName: string,
   storageKey: string,
   item: T
 ) {
-  // 1. Atualiza localmente imediatamente para interface instantânea usando cache em memória + localStorage
+  // 1. Marca como escrita pendente e atualiza localmente de forma imediata
+  trackPendingWrite(collectionName, item);
   const memList = inMemoryCollections[storageKey] as T[] | undefined;
   const localList = getLocal<T[]>(storageKey, []);
   const currentList = memList && memList.length > 0 ? memList : localList;
-  const hadBaseList = currentList.length > 0;
   const index = currentList.findIndex((i) => i.id === item.id);
   let updatedList: T[];
   if (index >= 0) {
@@ -755,20 +951,34 @@ export async function saveDocument<T extends { id: string }>(
   }
   setLocal(storageKey, updatedList);
 
-  // Dispara evento para reatividade na mesma janela apenas quando a lista base é íntegra
-  if (hadBaseList || index >= 0) {
-    setTimeout(() => {
-      window.dispatchEvent(new CustomEvent(`sync_${storageKey}`, { detail: updatedList }));
-    }, 0);
-  }
+  setTimeout(() => {
+    window.dispatchEvent(new CustomEvent(`sync_${storageKey}`, { detail: updatedList }));
+  }, 0);
 
-  // 2. Persiste no Firestore em tempo real se a cota não estiver esgotada (sem nunca gravar base64)
-  if (!isFirestoreQuotaExhausted) {
+  // 2. Persiste no servidor backend imediatamente em paralelo
+  const cleanBackendItem = sanitizeForFirestore(item) as any;
+  if (cleanBackendItem && typeof cleanBackendItem.fotoUrl === 'string' && isBlobImageUrl(cleanBackendItem.fotoUrl)) {
+    delete cleanBackendItem.fotoUrl;
+  }
+  const backendSyncPromise = fetch('/api/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ collectionName, item: cleanBackendItem }),
+  }).catch(() => {});
+
+  // 3. Persiste no Firestore em tempo real (com timeout para nunca travar a UI se a rede/fila estiver lenta)
+  const firestoreWritePromise = (async () => {
+    if (isFirestoreQuotaExhausted) {
+      markPendingWriteSynced(collectionName, item.id, true);
+      return;
+    }
     try {
       const docRef = doc(db, collectionName, item.id);
       const cleanFirestoreItem = preparePayloadForFirestore(item);
       await setDoc(docRef, cleanFirestoreItem, { merge: true });
+      markPendingWriteSynced(collectionName, item.id, false);
     } catch (err: any) {
+      markPendingWriteSynced(collectionName, item.id, true);
       if (err?.code === 'resource-exhausted' || (err?.message && err.message.toLowerCase().includes('quota'))) {
         markFirestoreQuotaExhausted();
       } else if (err?.code === 'permission-denied' || (err?.message && err.message.toLowerCase().includes('permissions'))) {
@@ -777,20 +987,12 @@ export async function saveDocument<T extends { id: string }>(
         console.warn(`Erro ao gravar no Firestore (${collectionName}/${item.id}):`, err?.message || err);
       }
     }
-  }
+  })();
 
-  // 3. Persiste no servidor backend se disponível
-  try {
-    const cleanItem = sanitizeForFirestore(item) as any;
-    if (cleanItem && typeof cleanItem.fotoUrl === 'string' && isBlobImageUrl(cleanItem.fotoUrl)) {
-      delete cleanItem.fotoUrl;
-    }
-    fetch('/api/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ collectionName, item: cleanItem }),
-    }).catch(() => {});
-  } catch {}
+  await Promise.all([
+    raceWithTimeout(backendSyncPromise, 2000),
+    raceWithTimeout(firestoreWritePromise, 2500),
+  ]);
 }
 
 export async function removeDocument<T extends { id: string }>(
@@ -798,19 +1000,27 @@ export async function removeDocument<T extends { id: string }>(
   storageKey: string,
   id: string
 ) {
-  // 1. Atualiza localmente imediatamente
+  // 1. Registra exclusão pendente e atualiza localmente imediatamente
+  trackPendingDelete(collectionName, id);
   const memList = inMemoryCollections[storageKey] as T[] | undefined;
   const currentList = memList && memList.length > 0 ? memList : getLocal<T[]>(storageKey, []);
   const updatedList = currentList.filter((i) => i.id !== id);
   setLocal(storageKey, updatedList);
 
-  // Dispara evento para reatividade na mesma janela fora do ciclo síncrono de render
   setTimeout(() => {
     window.dispatchEvent(new CustomEvent(`sync_${storageKey}`, { detail: updatedList }));
   }, 0);
 
-  // 2. Remove no Firestore se a cota não estiver esgotada
-  if (!isFirestoreQuotaExhausted) {
+  // 2. Remove no servidor backend imediatamente em paralelo
+  const backendDeletePromise = fetch('/api/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ collectionName, id, action: 'delete' }),
+  }).catch(() => {});
+
+  // 3. Remove no Firestore se a cota não estiver esgotada
+  const firestoreDeletePromise = (async () => {
+    if (isFirestoreQuotaExhausted) return;
     try {
       await deleteDoc(doc(db, collectionName, id));
     } catch (err: any) {
@@ -822,16 +1032,12 @@ export async function removeDocument<T extends { id: string }>(
         console.warn(`Falha na remoção do Firestore (${collectionName}/${id}):`, err?.message || err);
       }
     }
-  }
+  })();
 
-  // 3. Remove no servidor backend se disponível
-  try {
-    fetch('/api/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ collectionName, id, action: 'delete' }),
-    }).catch(() => {});
-  } catch {}
+  await Promise.all([
+    raceWithTimeout(backendDeletePromise, 2000),
+    raceWithTimeout(firestoreDeletePromise, 2500),
+  ]);
 }
 
 // Operação em lote para gravar múltiplos documentos de uma vez (Firestore writeBatch + LocalStorage + backend)
@@ -842,7 +1048,8 @@ export async function saveDocumentsBatch<T extends { id: string }>(
 ) {
   if (!items || items.length === 0) return;
 
-  // 1. Atualiza localmente de forma atômica
+  // 1. Marca pendentes e atualiza localmente de forma atômica
+  items.forEach((item) => trackPendingWrite(collectionName, item));
   const memList = inMemoryCollections[storageKey] as T[] | undefined;
   const currentList = memList && memList.length > 0 ? memList : getLocal<T[]>(storageKey, []);
   const map = new Map<string, T>(currentList.map((i) => [i.id, i]));
@@ -856,7 +1063,7 @@ export async function saveDocumentsBatch<T extends { id: string }>(
     window.dispatchEvent(new CustomEvent(`sync_${storageKey}`, { detail: updatedList }));
   }, 0);
 
-  // 2. Grava no Firestore em lotes de até 400 documentos (sem nunca gravar base64)
+  // 2. Sincroniza em lote no servidor backend imediatamente
   const cleanFirestoreItems = items.map((item) => preparePayloadForFirestore(item));
   const cleanBackendItems = items.map((item) => {
     const c = sanitizeForFirestore(item) as any;
@@ -865,7 +1072,19 @@ export async function saveDocumentsBatch<T extends { id: string }>(
     }
     return c;
   });
-  if (!isFirestoreQuotaExhausted) {
+
+  const backendPromise = fetch('/api/sync-batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ collectionName, items: cleanBackendItems }),
+  }).catch(() => {});
+
+  // 3. Grava no Firestore em lotes de até 400 documentos (sem nunca gravar base64)
+  const firestorePromise = (async () => {
+    if (isFirestoreQuotaExhausted) {
+      items.forEach((it) => markPendingWriteSynced(collectionName, it.id, true));
+      return;
+    }
     try {
       const CHUNK_SIZE = 400;
       for (let i = 0; i < cleanFirestoreItems.length; i += CHUNK_SIZE) {
@@ -877,23 +1096,21 @@ export async function saveDocumentsBatch<T extends { id: string }>(
         });
         await batch.commit();
       }
+      items.forEach((it) => markPendingWriteSynced(collectionName, it.id, false));
     } catch (err: any) {
+      items.forEach((it) => markPendingWriteSynced(collectionName, it.id, true));
       if (err?.code === 'resource-exhausted' || (err?.message && err.message.toLowerCase().includes('quota'))) {
         markFirestoreQuotaExhausted();
       } else {
         console.warn(`Erro ao gravar lote no Firestore (${collectionName}):`, err?.message || err);
       }
     }
-  }
+  })();
 
-  // 3. Sincroniza em lote no servidor backend
-  try {
-    fetch('/api/sync-batch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ collectionName, items: cleanBackendItems }),
-    }).catch(() => {});
-  } catch {}
+  await Promise.all([
+    raceWithTimeout(backendPromise, 2000),
+    raceWithTimeout(firestorePromise, 3000),
+  ]);
 }
 
 // Operação em lote para remover múltiplos documentos de uma vez
@@ -905,6 +1122,7 @@ export async function removeDocumentsBatch<T extends { id: string }>(
   if (!ids || ids.length === 0) return;
 
   const idSet = new Set(ids);
+  ids.forEach((id) => trackPendingDelete(collectionName, id));
 
   // 1. Atualiza localmente imediatamente
   const memList = inMemoryCollections[storageKey] as T[] | undefined;
@@ -916,8 +1134,16 @@ export async function removeDocumentsBatch<T extends { id: string }>(
     window.dispatchEvent(new CustomEvent(`sync_${storageKey}`, { detail: updatedList }));
   }, 0);
 
-  // 2. Remove no Firestore em lotes de até 400 documentos
-  if (!isFirestoreQuotaExhausted) {
+  // 2. Remove em lote no servidor backend imediatamente
+  const backendPromise = fetch('/api/sync-batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ collectionName, action: 'delete', ids }),
+  }).catch(() => {});
+
+  // 3. Remove no Firestore em lotes de até 400 documentos
+  const firestorePromise = (async () => {
+    if (isFirestoreQuotaExhausted) return;
     try {
       const CHUNK_SIZE = 400;
       for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
@@ -935,19 +1161,48 @@ export async function removeDocumentsBatch<T extends { id: string }>(
         console.warn(`Erro ao remover lote no Firestore (${collectionName}):`, err?.message || err);
       }
     }
-  }
+  })();
 
-  // 3. Remove em lote no servidor backend
-  try {
-    fetch('/api/sync-batch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ collectionName, action: 'delete', ids }),
-    }).catch(() => {});
-  } catch {}
+  await Promise.all([
+    raceWithTimeout(backendPromise, 2000),
+    raceWithTimeout(firestorePromise, 3000),
+  ]);
 }
 
-// Sincroniza todos os dados locais existentes diretamente para o Firestore
+// Envia apenas alterações locais pendentes ao Firestore (usado no login/reconexão sem reescrever o banco inteiro)
+export async function flushPendingWritesToFirestore(): Promise<number> {
+  if (isFirestoreQuotaExhausted) return 0;
+  let flushed = 0;
+  try {
+    for (const [collectionName, writeMap] of Object.entries(pendingLocalWrites)) {
+      const pendingItems = Array.from(writeMap.values())
+        .filter((e) => !e.syncedToFirestore || e.failedFirestore)
+        .map((e) => e.item);
+      if (pendingItems.length === 0) continue;
+
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < pendingItems.length; i += CHUNK_SIZE) {
+        const chunk = pendingItems.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach((item) => {
+          batch.set(doc(db, collectionName, item.id), preparePayloadForFirestore(item), { merge: true });
+        });
+        await batch.commit();
+        chunk.forEach((item) => {
+          markPendingWriteSynced(collectionName, item.id, false);
+          flushed++;
+        });
+      }
+    }
+  } catch (err: any) {
+    if (err?.code === 'resource-exhausted' || (err?.message && err.message.toLowerCase().includes('quota'))) {
+      markFirestoreQuotaExhausted();
+    }
+  }
+  return flushed;
+}
+
+// Sincroniza todos os dados locais existentes diretamente para o Firestore em lotes (writeBatch)
 export async function syncAllLocalToFirestore(): Promise<{
   success: boolean;
   count: number;
@@ -974,16 +1229,25 @@ export async function syncAllLocalToFirestore(): Promise<{
 
     for (const { name, key } of collectionsToSync) {
       const memItems = inMemoryCollections[key];
-      const items = memItems && memItems.length > 0 ? memItems : getLocal<any[]>(key, []);
-      for (const item of items) {
-        if (item && item.id) {
-          await setDoc(doc(db, name, item.id), preparePayloadForFirestore(item), { merge: true });
-          count++;
-        }
+      const items = (memItems && memItems.length > 0 ? memItems : getLocal<any[]>(key, [])).filter(
+        (item) => item && item.id
+      );
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+        const chunk = items.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach((item) => {
+          batch.set(doc(db, name, item.id), preparePayloadForFirestore(item), { merge: true });
+        });
+        await batch.commit();
+        count += chunk.length;
       }
     }
     return { success: true, count };
   } catch (err: any) {
+    if (err?.code === 'resource-exhausted' || (err?.message && err.message.toLowerCase().includes('quota'))) {
+      markFirestoreQuotaExhausted();
+    }
     const isPermissionError =
       err?.code === 'permission-denied' ||
       (typeof err?.message === 'string' &&
@@ -1020,6 +1284,11 @@ export async function fetchServerData() {
 export async function clearProductsAndQuotesCache() {
   delete inMemoryCollections[STORAGE_KEYS.PRODUCTS];
   delete inMemoryCollections[STORAGE_KEYS.QUOTES];
+  delete pendingLocalWrites['products'];
+  delete pendingLocalWrites['quotes'];
+  delete pendingLocalDeletes['products'];
+  delete pendingLocalDeletes['quotes'];
+  persistPendingQueues();
   setLocal(STORAGE_KEYS.PRODUCTS, []);
   setLocal(STORAGE_KEYS.QUOTES, []);
   window.dispatchEvent(new CustomEvent(`sync_${STORAGE_KEYS.PRODUCTS}`, { detail: [] }));
@@ -1034,6 +1303,9 @@ export async function clearProductsAndQuotesCache() {
 }
 
 export async function clearFullCache() {
+  Object.keys(pendingLocalWrites).forEach((k) => delete pendingLocalWrites[k]);
+  Object.keys(pendingLocalDeletes).forEach((k) => delete pendingLocalDeletes[k]);
+  Object.keys(inMemoryCollections).forEach((k) => delete inMemoryCollections[k]);
   localStorage.clear();
   initializeStorage();
   try {

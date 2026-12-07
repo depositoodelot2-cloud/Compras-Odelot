@@ -74,7 +74,7 @@ interface AdminModalProps {
     quantidade?: number,
     prioridade?: Priority,
     targetListId?: string
-  ) => void;
+  ) => void | Promise<boolean>;
   onSaveCatalogItem?: (item: Omit<CatalogProduct, 'id'> & { id?: string }) => void | Promise<void>;
   onDeleteCatalogItem?: (id: string) => void;
   onOpenClearCache?: () => void;
@@ -773,55 +773,66 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
   const isAddingToListRef = useRef<Record<string, boolean>>({});
 
-  const handleAddToList = (item: CatalogProduct, list: PurchaseList) => {
-    if (!onAddFromCatalog) return;
+  const handleAddToList = async (item: CatalogProduct, list: PurchaseList) => {
+    if (!onAddFromCatalog || !list?.id) return;
 
     // Guard against rapid duplicate clicks (within 1.5s)
     if (isAddingToListRef.current[item.id]) return;
     isAddingToListRef.current[item.id] = true;
-    setTimeout(() => {
-      delete isAddingToListRef.current[item.id];
-    }, 1500);
 
-    const listName = list.fabrica || list.nome || 'Lista';
+    try {
+      const listName = list.fabrica || list.nome || 'Lista';
 
-    // Check if item is ALREADY pending in this list
-    const isAlreadyInList = products.some((p) => {
-      if (p.listaId !== list.id || p.status === 'comprado') return false;
-      const matchName = p.nome && item.nome && p.nome.trim().toLowerCase() === item.nome.trim().toLowerCase();
-      const matchBarcode = Boolean(
-        item.codigoBarras && item.codigoBarras.trim() &&
-        p.codigoBarras && p.codigoBarras.trim() &&
-        item.codigoBarras.trim() === p.codigoBarras.trim()
-      );
-      return Boolean(matchName || matchBarcode);
-    });
+      // Check if item is ALREADY pending in this list
+      const isAlreadyInList = products.some((p) => {
+        if (p.listaId !== list.id || p.status === 'comprado') return false;
+        const matchName = p.nome && item.nome && p.nome.trim().toLowerCase() === item.nome.trim().toLowerCase();
+        const matchBarcode = Boolean(
+          item.codigoBarras && item.codigoBarras.trim() &&
+          p.codigoBarras && p.codigoBarras.trim() &&
+          item.codigoBarras.trim() === p.codigoBarras.trim()
+        );
+        return Boolean(matchName || matchBarcode);
+      });
 
-    if (isAlreadyInList) {
-      setCatalogToastMessage(`"${item.nome}" já está incluído na lista "${listName}"!`);
+      if (isAlreadyInList) {
+        setCatalogToastMessage(`"${item.nome}" já está incluído na lista "${listName}"!`);
+        setTimeout(() => {
+          setCatalogToastMessage(null);
+        }, 3000);
+        return;
+      }
+
+      const parsedQty = parseFloat(item.unidadePadrao);
+      const qty = !isNaN(parsedQty) && parsedQty > 0 ? parsedQty : 1;
+      const added = await onAddFromCatalog(item, qty, item.prioridadePadrao || 'cotacao', list.id);
+      if (added === false) {
+        setCatalogToastMessage('Não foi possível adicionar o item: selecione uma lista válida.');
+        setTimeout(() => {
+          setCatalogToastMessage(null);
+        }, 3500);
+        return;
+      }
+
+      setAddedCatalogIds((prev) => ({ ...prev, [item.id]: true }));
+      setAddedListFeedback((prev) => ({ ...prev, [item.id]: listName }));
+      setCatalogToastMessage(`"${item.nome}" incluído na lista "${listName}"!`);
+      setTimeout(() => {
+        setAddedCatalogIds((prev) => ({ ...prev, [item.id]: false }));
+        setAddedListFeedback((prev) => {
+          const copy = { ...prev };
+          delete copy[item.id];
+          return copy;
+        });
+      }, 2500);
       setTimeout(() => {
         setCatalogToastMessage(null);
-      }, 3000);
-      return;
+      }, 3500);
+    } finally {
+      setTimeout(() => {
+        delete isAddingToListRef.current[item.id];
+      }, 600);
     }
-
-    const parsedQty = parseFloat(item.unidadePadrao);
-    const qty = !isNaN(parsedQty) && parsedQty > 0 ? parsedQty : 1;
-    onAddFromCatalog(item, qty, item.prioridadePadrao || 'cotacao', list.id);
-    setAddedCatalogIds((prev) => ({ ...prev, [item.id]: true }));
-    setAddedListFeedback((prev) => ({ ...prev, [item.id]: listName }));
-    setCatalogToastMessage(`"${item.nome}" incluído na lista "${listName}"!`);
-    setTimeout(() => {
-      setAddedCatalogIds((prev) => ({ ...prev, [item.id]: false }));
-      setAddedListFeedback((prev) => {
-        const copy = { ...prev };
-        delete copy[item.id];
-        return copy;
-      });
-    }, 2500);
-    setTimeout(() => {
-      setCatalogToastMessage(null);
-    }, 3500);
   };
 
   const handleQuickAdd = (item: CatalogProduct) => {
