@@ -1568,37 +1568,6 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                           <span>Ver Portal</span>
                         </button>
                       </div>
-
-                      {/* Link oficial visível com acesso rápido */}
-                      <div className="p-2.5 rounded-2xl bg-blue-50/60 border border-blue-100 space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-extrabold uppercase text-blue-900 tracking-wider">
-                            Link direto da cotação:
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={handleCopyLink}
-                              className="text-[11px] font-bold text-blue-700 hover:text-blue-900 underline cursor-pointer"
-                            >
-                              {copiedLink ? 'Copiado!' : 'Copiar'}
-                            </button>
-                            <span className="text-slate-300">•</span>
-                            <a
-                              href={supplierQuoteLink}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 underline cursor-pointer flex items-center gap-0.5"
-                            >
-                              <span>Abrir</span>
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          </div>
-                        </div>
-                        <div className="p-2 bg-white rounded-xl border border-slate-200/80 font-mono text-[10px] text-slate-600 break-all select-all">
-                          {supplierQuoteLink}
-                        </div>
-                      </div>
                     </div>
                   );
                 })()}
