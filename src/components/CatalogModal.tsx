@@ -50,12 +50,19 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
 
   if (!isOpen) return null;
 
-  const filtered = catalog.filter(
-    (c) =>
-      c.nome.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.marcaPadrao.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.fabricaSugerida.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filtered = catalog
+    .filter(
+      (c) =>
+        c.nome.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        c.marcaPadrao.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        c.fabricaSugerida.toLowerCase().includes(searchTerm.toLowerCase())
+    )
+    .sort((a, b) =>
+      (a.nome || '').trim().localeCompare((b.nome || '').trim(), 'pt-BR', {
+        sensitivity: 'base',
+        numeric: true,
+      })
+    );
 
   const handleQuickAdd = async (item: CatalogProduct) => {
     if (!activeList?.id) return;

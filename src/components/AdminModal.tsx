@@ -1952,6 +1952,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       (c.codigoBarras && c.codigoBarras.toLowerCase().includes(q))
                     );
                   })
+                  .sort((a, b) =>
+                    (a.nome || '').trim().localeCompare((b.nome || '').trim(), 'pt-BR', {
+                      sensitivity: 'base',
+                      numeric: true,
+                    })
+                  )
                   .map((item, idx) => {
                     const isAdded = !!addedCatalogIds[item.id];
 
