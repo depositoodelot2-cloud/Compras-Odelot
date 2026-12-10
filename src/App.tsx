@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Plus, Barcode, CheckCircle2, ChevronDown, Check, AlertCircle, RefreshCw } from 'lucide-react';
+import { Plus, Barcode, CheckCircle2, ChevronDown, Check, AlertCircle, RefreshCw, Trash2, AlertTriangle } from 'lucide-react';
 import {
   PurchaseList,
   ProductItem,
@@ -45,6 +45,7 @@ import {
   extractStoragePathFromUrl,
   isFirebaseStorageUrl,
   isBlobImageUrl,
+  isQuotaExhausted,
 } from './firebase';
 import { Header } from './components/Header';
 import { PriorityFilters } from './components/PriorityFilters';
@@ -58,7 +59,7 @@ import { SupplierPortalView } from './components/SupplierPortalView';
 import { PrintQuoteModal } from './components/PrintQuoteModal';
 import { BottomNav } from './components/BottomNav';
 import { UserSwitchModal } from './components/UserSwitchModal';
-import { decodePortalPayload, syncPortalDataToServer, capitalizeWords, resolveProductImage, mergeQuoteItems, getProductManualAllocations } from './utils';
+import { decodePortalPayload, capitalizeWords, resolveProductImage, mergeQuoteItems, getProductManualAllocations, getPendingListProducts } from './utils';
 import { LoginView } from './components/LoginView';
 import { BarcodeScannerModal } from './components/BarcodeScannerModal';
 import { ClearCacheModal } from './components/ClearCacheModal';
@@ -264,6 +265,7 @@ export default function App() {
   // Modals
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
+  const [productToDelete, setProductToDelete] = useState<ProductItem | null>(null);
   const [isManageListsOpen, setIsManageListsOpen] = useState(false);
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
@@ -761,7 +763,7 @@ export default function App() {
     }
   }, [catalog, products.length]);
 
-  // Resolve supplier portal data with high availability (Payload -> Server API -> Firestore -> Local)
+  // Resolve supplier portal data with high availability (Firestore -> Server API -> Local -> URL Payload fallback)
   useEffect(() => {
     if (!portalInfo.isPortal) return;
 
@@ -769,7 +771,160 @@ export default function App() {
     let fallbackTimer: any = null;
 
     async function resolvePortalData() {
-      // 1. Direct Payload encoded in URL (lightweight, instantaneous offline support)
+      let firestoreResolvedEmpty: {
+        supplier: Supplier;
+        list: PurchaseList;
+        products: ProductItem[];
+        quote: SupplierQuote | null;
+      } | null = null;
+
+      // 1. Query Firestore directly first (live authoritative cross-device state)
+      if (portalInfo.supplierId && portalInfo.listId && !isQuotaExhausted()) {
+        try {
+          const firestoreFetch = (async () => {
+            const [sDoc, lDoc, prodsSnap, quotesSnap] = await Promise.all([
+              getDoc(doc(db, 'suppliers', portalInfo.supplierId!)),
+              getDoc(doc(db, 'lists', portalInfo.listId!)),
+              getDocs(query(collection(db, 'products'), where('listaId', '==', portalInfo.listId!))),
+              getDocs(
+                query(
+                  collection(db, 'quotes'),
+                  where('listaId', '==', portalInfo.listId!),
+                  where('fornecedorId', '==', portalInfo.supplierId!)
+                )
+              ),
+            ]);
+            return { sDoc, lDoc, prodsSnap, quotesSnap };
+          })();
+
+          const result = await Promise.race([
+            firestoreFetch,
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
+          ]);
+
+          if (result && result.sDoc.exists() && result.lDoc.exists()) {
+            const supplierData = { id: result.sDoc.id, ...result.sDoc.data() } as Supplier;
+            const listData = { id: result.lDoc.id, ...result.lDoc.data() } as PurchaseList;
+            const rawProds = result.prodsSnap.docs.map((d) => ({
+              id: d.id,
+              ...d.data(),
+            })) as ProductItem[];
+            const dedupedProds = getPendingListProducts(rawProds, portalInfo.listId!);
+            const quoteData = result.quotesSnap.empty
+              ? null
+              : ({
+                  id: result.quotesSnap.docs[0].id,
+                  ...result.quotesSnap.docs[0].data(),
+                } as SupplierQuote);
+
+            if (dedupedProds.length > 0) {
+              if (isMounted) {
+                setPortalResolved({
+                  supplier: supplierData,
+                  list: listData,
+                  products: dedupedProds,
+                  quote: quoteData,
+                  isLoading: false,
+                  error: false,
+                });
+              }
+              return;
+            }
+            firestoreResolvedEmpty = {
+              supplier: supplierData,
+              list: listData,
+              products: dedupedProds,
+              quote: quoteData,
+            };
+          }
+        } catch (fsErr) {
+          console.warn('Firestore direct portal lookup failed, trying server API:', fsErr);
+        }
+      }
+
+      // 2. Query Server API (/api/portal-quote)
+      if (portalInfo.supplierId && portalInfo.listId) {
+        try {
+          const res = await fetch(
+            `/api/portal-quote?supplierId=${encodeURIComponent(portalInfo.supplierId)}&listId=${encodeURIComponent(portalInfo.listId)}&token=${encodeURIComponent(portalInfo.token || '')}`
+          );
+          if (res.ok) {
+            const data = await res.json();
+            if (data && data.supplier && data.list) {
+              const dedupedServerProds = getPendingListProducts(
+                data.products || [],
+                portalInfo.listId
+              );
+              if (dedupedServerProds.length > 0 || !firestoreResolvedEmpty) {
+                if (isMounted) {
+                  setPortalResolved({
+                    supplier: data.supplier,
+                    list: data.list,
+                    products: dedupedServerProds,
+                    quote: data.quote || null,
+                    isLoading: false,
+                    error: false,
+                  });
+                }
+                return;
+              }
+            }
+          }
+        } catch (err) {
+          console.warn('Erro ao carregar dados do portal via servidor:', err);
+        }
+      }
+
+      if (firestoreResolvedEmpty) {
+        if (isMounted) {
+          setPortalResolved({
+            ...firestoreResolvedEmpty,
+            isLoading: false,
+            error: false,
+          });
+        }
+        return;
+      }
+
+      // 3. In-memory and LocalStorage check
+      const localSuppliers = getLocal<Supplier[]>(STORAGE_KEYS.SUPPLIERS, INITIAL_SUPPLIERS);
+      const localLists = getLocal<PurchaseList[]>(STORAGE_KEYS.LISTS, INITIAL_LISTS);
+      const localProducts = getLocal<ProductItem[]>(STORAGE_KEYS.PRODUCTS, INITIAL_PRODUCTS);
+      const localQuotes = getLocal<SupplierQuote[]>(STORAGE_KEYS.QUOTES, INITIAL_QUOTES);
+
+      const foundSupplier =
+        suppliers.find((s) => s.id === portalInfo.supplierId) ||
+        localSuppliers.find((s) => s.id === portalInfo.supplierId);
+      const foundList =
+        lists.find((l) => l.id === portalInfo.listId) ||
+        localLists.find((l) => l.id === portalInfo.listId);
+
+      if (foundSupplier && foundList) {
+        const sourceProducts = productsRef.current.length > 0 ? productsRef.current : localProducts;
+        const matchingProds = getPendingListProducts(sourceProducts, portalInfo.listId || '');
+        const matchingQuote =
+          quotes.find(
+            (q) => q.listaId === portalInfo.listId && q.fornecedorId === portalInfo.supplierId
+          ) ||
+          localQuotes.find(
+            (q) => q.listaId === portalInfo.listId && q.fornecedorId === portalInfo.supplierId
+          ) ||
+          null;
+
+        if (isMounted) {
+          setPortalResolved({
+            supplier: foundSupplier,
+            list: foundList,
+            products: matchingProds,
+            quote: matchingQuote,
+            isLoading: false,
+            error: false,
+          });
+          return;
+        }
+      }
+
+      // 4. Direct Payload encoded in URL (offline / fallback)
       if (portalInfo.encodedData) {
         try {
           const decoded = decodePortalPayload(portalInfo.encodedData);
@@ -795,36 +950,29 @@ export default function App() {
               criadoEm: new Date().toISOString(),
               ativa: true,
             };
-            const productsFromPayload: ProductItem[] = (decoded.p || []).map((p) => ({
-              id: p.id,
-              listaId: decoded.l.id,
-              nome: p.nome,
-              marca: p.marca || '',
-              unidade: p.unidade || 'un',
-              quantidade: p.quantidade || 1,
-              prioridade: (p.prioridade as Priority) || 'cotacao',
-              observacao: p.observacao || '',
-              fotoUrl: '',
-              criadoPor: {
-                id: 'user-compras',
-                nome: 'Compras',
-                cargo: 'Comprador',
-                avatar: 'C',
-                cor: '#2563eb',
-              },
-              criadoEm: new Date().toISOString(),
-              status: 'pendente',
-            }));
-
-            // Sync with backend & local storage
-            syncPortalDataToServer({
-              supplier: supplierFromPayload,
-              list: listFromPayload,
-              products: productsFromPayload,
-            });
-            saveDocument('suppliers', STORAGE_KEYS.SUPPLIERS, supplierFromPayload);
-            saveDocument('lists', STORAGE_KEYS.LISTS, listFromPayload);
-            setLocal(STORAGE_KEYS.PRODUCTS, productsFromPayload);
+            const productsFromPayload = getPendingListProducts(
+              (decoded.p || []).map((p) => ({
+                id: p.id,
+                listaId: decoded.l.id,
+                nome: p.nome,
+                marca: p.marca || '',
+                unidade: p.unidade || 'un',
+                quantidade: p.quantidade || 1,
+                prioridade: (p.prioridade as Priority) || 'cotacao',
+                observacao: p.observacao || '',
+                fotoUrl: '',
+                criadoPor: {
+                  id: 'user-compras',
+                  nome: 'Compras',
+                  cargo: 'Comprador',
+                  avatar: 'C',
+                  cor: '#2563eb',
+                },
+                criadoEm: new Date().toISOString(),
+                status: 'pendente',
+              })),
+              decoded.l.id
+            );
 
             if (isMounted) {
               setPortalResolved({
@@ -839,113 +987,7 @@ export default function App() {
             }
           }
         } catch (e) {
-          console.warn('Could not decode URL payload, falling back to database:', e);
-        }
-      }
-
-      // 2. Query Server API (/api/portal-quote) - fast, centralized and reliable
-      if (portalInfo.supplierId && portalInfo.listId) {
-        try {
-          const res = await fetch(
-            `/api/portal-quote?supplierId=${encodeURIComponent(portalInfo.supplierId)}&listId=${encodeURIComponent(portalInfo.listId)}&token=${encodeURIComponent(portalInfo.token || '')}`
-          );
-          if (res.ok) {
-            const data = await res.json();
-            if (data && data.supplier && data.list) {
-              if (isMounted) {
-                setPortalResolved({
-                  supplier: data.supplier,
-                  list: data.list,
-                  products: data.products || [],
-                  quote: data.quote || null,
-                  isLoading: false,
-                  error: false,
-                });
-                return;
-              }
-            }
-          }
-        } catch (err) {
-          console.warn('Erro ao carregar dados do portal via servidor:', err);
-        }
-      }
-
-      // 3. Query Firestore directly (accessible worldwide)
-      if (portalInfo.supplierId && portalInfo.listId) {
-        try {
-          const sDoc = await getDoc(doc(db, 'suppliers', portalInfo.supplierId));
-          const lDoc = await getDoc(doc(db, 'lists', portalInfo.listId));
-          if (sDoc.exists() && lDoc.exists()) {
-            const supplierData = { id: sDoc.id, ...sDoc.data() } as Supplier;
-            const listData = { id: lDoc.id, ...lDoc.data() } as PurchaseList;
-            const prodsSnap = await getDocs(
-              query(collection(db, 'products'), where('listaId', '==', portalInfo.listId))
-            );
-            const prods = prodsSnap.docs.map((d) => ({ id: d.id, ...d.data() })) as ProductItem[];
-            const quotesSnap = await getDocs(
-              query(
-                collection(db, 'quotes'),
-                where('listaId', '==', portalInfo.listId),
-                where('fornecedorId', '==', portalInfo.supplierId)
-              )
-            );
-            const quoteData = quotesSnap.empty
-              ? null
-              : ({ id: quotesSnap.docs[0].id, ...quotesSnap.docs[0].data() } as SupplierQuote);
-
-            if (isMounted) {
-              setPortalResolved({
-                supplier: supplierData,
-                list: listData,
-                products: prods,
-                quote: quoteData,
-                isLoading: false,
-                error: false,
-              });
-              return;
-            }
-          }
-        } catch (fsErr) {
-          console.warn('Firestore direct portal lookup failed, trying local storage:', fsErr);
-        }
-      }
-
-      // 4. In-memory and LocalStorage check
-      const localSuppliers = getLocal<Supplier[]>(STORAGE_KEYS.SUPPLIERS, INITIAL_SUPPLIERS);
-      const localLists = getLocal<PurchaseList[]>(STORAGE_KEYS.LISTS, INITIAL_LISTS);
-      const localProducts = getLocal<ProductItem[]>(STORAGE_KEYS.PRODUCTS, INITIAL_PRODUCTS);
-      const localQuotes = getLocal<SupplierQuote[]>(STORAGE_KEYS.QUOTES, INITIAL_QUOTES);
-
-      const foundSupplier =
-        suppliers.find((s) => s.id === portalInfo.supplierId) ||
-        localSuppliers.find((s) => s.id === portalInfo.supplierId);
-      const foundList =
-        lists.find((l) => l.id === portalInfo.listId) ||
-        localLists.find((l) => l.id === portalInfo.listId);
-
-      if (foundSupplier && foundList) {
-        const matchingProds = (products.length > 0 ? products : localProducts).filter(
-          (p) => p.listaId === portalInfo.listId
-        );
-        const matchingQuote =
-          quotes.find(
-            (q) => q.listaId === portalInfo.listId && q.fornecedorId === portalInfo.supplierId
-          ) ||
-          localQuotes.find(
-            (q) => q.listaId === portalInfo.listId && q.fornecedorId === portalInfo.supplierId
-          ) ||
-          null;
-
-        if (isMounted) {
-          setPortalResolved({
-            supplier: foundSupplier,
-            list: foundList,
-            products: matchingProds,
-            quote: matchingQuote,
-            isLoading: false,
-            error: false,
-          });
-          return;
+          console.warn('Could not decode URL payload:', e);
         }
       }
 
@@ -963,7 +1005,7 @@ export default function App() {
       isMounted = false;
       if (fallbackTimer) clearTimeout(fallbackTimer);
     };
-  }, [portalInfo, suppliers, lists, products, retryAttempt]);
+  }, [portalInfo, retryAttempt]);
 
   // Firebase Authentication State Listener: inicializa sessão com Firebase Auth sem sobrescrever colaborador ativo
   useEffect(() => {
@@ -1087,23 +1129,8 @@ export default function App() {
 
   // Products belonging to the active list that are still pending to buy (with anti-duplication protection)
   const currentListProducts = useMemo(() => {
-    if (!activeList || !activeList.id) return [];
-    const raw = products.filter((p) => p.listaId === activeList.id && p.status !== 'comprado');
-    const seenIds = new Set<string>();
-    const seenKeys = new Set<string>();
-    const unique: ProductItem[] = [];
-    for (const p of raw) {
-      if (seenIds.has(p.id)) continue;
-      const norm = (p.nome || '').trim().toLowerCase();
-      const barcode = (p.codigoBarras || '').trim();
-      const key = barcode ? `b_${barcode}` : `n_${norm}`;
-      if (seenKeys.has(key)) continue;
-      seenIds.add(p.id);
-      seenKeys.add(key);
-      unique.push(p);
-    }
-    return unique;
-  }, [products, activeList]);
+    return getPendingListProducts(products, activeList?.id);
+  }, [products, activeList?.id]);
 
 
   // Priority counts for the active list
@@ -1830,15 +1857,17 @@ export default function App() {
   };
 
   const handleDeleteProduct = async (id: string) => {
-    const targetProd = products.find((p) => p.id === id);
-    const remainingProducts = products.filter((p) => p.id !== id);
+    const currentProducts = productsRef.current;
+    const targetProd = currentProducts.find((p) => p.id === id);
+    const remainingProducts = currentProducts.filter((p) => p.id !== id);
+    productsRef.current = remainingProducts;
     setProducts(remainingProducts);
     await removeDocument('products', STORAGE_KEYS.PRODUCTS, id);
 
     if (targetProd?.fotoUrl && isFirebaseStorageUrl(targetProd.fotoUrl)) {
       const path = extractStoragePathFromUrl(targetProd.fotoUrl);
       const stillUsedInRemaining = remainingProducts.some((p) => p.fotoUrl === targetProd.fotoUrl);
-      const stillUsedInCatalog = catalog.some((c) => c.fotoUrl === targetProd.fotoUrl);
+      const stillUsedInCatalog = catalogRef.current.some((c) => c.fotoUrl === targetProd.fotoUrl);
       if (path && path.startsWith('produtos/') && !stillUsedInRemaining && !stillUsedInCatalog) {
         deleteImageFromStorage(targetProd.fotoUrl).catch(() => {});
       }
@@ -2768,7 +2797,7 @@ export default function App() {
                         setEditingProduct(prod);
                         setIsProductModalOpen(true);
                       }}
-                      onDelete={handleDeleteProduct}
+                      onDelete={() => setProductToDelete(product)}
                     />
                   ))}
                 </div>
@@ -3035,6 +3064,60 @@ export default function App() {
           onConfirmMoveToPurchased={() => handleBatchMarkPurchased()}
           onCancel={() => setIsBatchRemoveConfirmOpen(false)}
         />
+
+        {/* Modal de Confirmação de Exclusão Individual de Produto */}
+        {productToDelete && (
+          <div
+            className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+            onClick={() => setProductToDelete(null)}
+          >
+            <div
+              className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-base font-black text-slate-900 leading-snug">
+                    Excluir produto da lista?
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1 leading-relaxed break-words">
+                    Tem certeza que deseja excluir{' '}
+                    <strong className="text-slate-900">"{productToDelete.nome}"</strong> da Lista de Compras?
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const idToDelete = productToDelete.id;
+                    const nameToDelete = productToDelete.nome;
+                    setProductToDelete(null);
+                    await handleDeleteProduct(idToDelete);
+                    setPurchaseToastMessage(`"${nameToDelete}" excluído da lista.`);
+                    setTimeout(() => setPurchaseToastMessage(null), 3000);
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-98 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Sim, Excluir Produto</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setProductToDelete(null)}
+                  className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Modal de Histórico de Comprados */}
         <PurchasedHistoryModal

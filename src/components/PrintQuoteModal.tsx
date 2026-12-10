@@ -1,7 +1,7 @@
 import React from 'react';
 import { X, Printer, Download, Copy, Check } from 'lucide-react';
 import { SupplierQuote, Supplier, PurchaseList, ProductItem } from '../types';
-import { formatCurrency, formatDateTime, PRIORITY_CONFIG } from '../utils';
+import { formatCurrency, formatDateTime, PRIORITY_CONFIG, getPendingListProducts } from '../utils';
 
 interface PrintQuoteModalProps {
   isOpen: boolean;
@@ -26,7 +26,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
 
   if (!isOpen) return null;
 
-  const listProducts = products.filter((p) => p.listaId === list.id && p.status !== 'comprado');
+  const listProducts = getPendingListProducts(products, list.id);
   const productsToPrint = isOrder
     ? listProducts.filter((p) => {
         const resp = quote.itens?.[p.id];

@@ -228,6 +228,7 @@ export async function syncPortalDataToServer(payload: {
   list: any;
   products: any[];
   quote?: any;
+  replaceForList?: boolean;
 }): Promise<boolean> {
   try {
     const res = await fetch('/api/sync-portal-data', {
@@ -624,4 +625,36 @@ export function getProductManualAllocations(
   }
 
   return [];
+}
+
+/**
+ * Filtra os produtos pendentes de uma lista específica com proteção antiduplicação
+ * (por id, código de barras e nome normalizado) e ordenação alfabética padronizada.
+ */
+export function getPendingListProducts(
+  products: ProductItem[],
+  listId?: string
+): ProductItem[] {
+  if (!listId || !Array.isArray(products)) return [];
+  const raw = products.filter((p) => p && p.listaId === listId && p.status !== 'comprado');
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  const unique: ProductItem[] = [];
+  for (const p of raw) {
+    if (!p.id || seenIds.has(p.id)) continue;
+    const norm = (p.nome || '').trim().toLowerCase();
+    const barcode = (p.codigoBarras || '').trim();
+    const key = barcode ? `b_${barcode}` : `n_${norm}`;
+    if (seenKeys.has(key)) continue;
+    seenIds.add(p.id);
+    seenKeys.add(key);
+    unique.push(p);
+  }
+  unique.sort((a, b) =>
+    (a.nome || '').trim().localeCompare((b.nome || '').trim(), 'pt-BR', {
+      sensitivity: 'base',
+      numeric: true,
+    })
+  );
+  return unique;
 }

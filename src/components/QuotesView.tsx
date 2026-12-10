@@ -48,6 +48,7 @@ import {
   resolveProductImage,
   getProductQuoteResponse,
   mergeQuoteItems,
+  getPendingListProducts,
   getProductManualAllocations,
 } from '../utils';
 import { saveDocument, STORAGE_KEYS, getLocal, setLocal } from '../firebase';
@@ -203,28 +204,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
   const activeList = lists.find((l) => l.id === activeListId) || lists[0] || DEFAULT_EMPTY_LIST;
   const listProducts = useMemo(() => {
-    if (!activeList?.id) return [];
-    const raw = products.filter((p) => p.listaId === activeList.id && p.status !== 'comprado');
-    const seenIds = new Set<string>();
-    const seenKeys = new Set<string>();
-    const unique: ProductItem[] = [];
-    for (const p of raw) {
-      if (seenIds.has(p.id)) continue;
-      const norm = (p.nome || '').trim().toLowerCase();
-      const barcode = (p.codigoBarras || '').trim();
-      const key = barcode ? `b_${barcode}` : `n_${norm}`;
-      if (seenKeys.has(key)) continue;
-      seenIds.add(p.id);
-      seenKeys.add(key);
-      unique.push(p);
-    }
-    unique.sort((a, b) =>
-      (a.nome || '').trim().localeCompare((b.nome || '').trim(), 'pt-BR', {
-        sensitivity: 'base',
-        numeric: true,
-      })
-    );
-    return unique;
+    return getPendingListProducts(products, activeList?.id);
   }, [products, activeList?.id]);
 
   // Suppliers enabled for this factory/list (configured when creating/editing the list)
@@ -1148,12 +1128,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       Object.values(existingQuote.itens || {}).some((i) => Number(i.precoUnitario) > 0)
     );
 
-    // Sincroniza ativamente em background sem bloquear
+    // Sincroniza ativamente em background sem bloquear, substituindo lista pendente no servidor
     syncPortalDataToServer({
       supplier: activeSupplier,
       list: activeList,
       products: listProducts,
       quote: hasExistingPrices ? existingQuote : null,
+      replaceForList: true,
     }).catch(() => {});
     saveDocument('suppliers', STORAGE_KEYS.SUPPLIERS, activeSupplier).catch(() => {});
     saveDocument('lists', STORAGE_KEYS.LISTS, activeList).catch(() => {});
@@ -1181,6 +1162,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       list: activeList,
       products: listProducts,
       quote: hasExistingPrices ? existingQuote : null,
+      replaceForList: true,
     }).catch(() => {});
     saveDocument('suppliers', STORAGE_KEYS.SUPPLIERS, activeSupplier).catch(() => {});
     saveDocument('lists', STORAGE_KEYS.LISTS, activeList).catch(() => {});
@@ -1206,6 +1188,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       list: activeList,
       products: listProducts,
       quote: hasExistingPrices ? existingQuote : null,
+      replaceForList: true,
     }).catch(() => {});
     saveDocument('suppliers', STORAGE_KEYS.SUPPLIERS, activeSupplier).catch(() => {});
     saveDocument('lists', STORAGE_KEYS.LISTS, activeList).catch(() => {});

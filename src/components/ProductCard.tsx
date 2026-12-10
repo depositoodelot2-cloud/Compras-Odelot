@@ -375,22 +375,6 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               <span>Editar Produto</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                if (!isPurchased) {
-                  setShowConfirmInline(true);
-                } else {
-                  onToggleStatus(product.id);
-                }
-              }}
-              className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <Check className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{isPurchased ? 'Marcar como Pendente' : 'Marcar como Comprado'}</span>
-            </button>
-
             {product.observacao && (
               <div className="px-3 py-1.5 border-t border-slate-100 text-[10px] text-slate-500 italic max-h-16 overflow-y-auto break-words">
                 "{product.observacao}"

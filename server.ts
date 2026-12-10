@@ -208,9 +208,33 @@ app.post('/api/clear-cache', (req: Request, res: Response) => {
   });
 });
 
+function getUniquePendingListProducts(products: any[], listId: string): any[] {
+  const listIdLower = String(listId || '').toLowerCase();
+  const raw = (products || []).filter(
+    (p: any) =>
+      p &&
+      (p.listaId === listId || p.listaId?.toLowerCase() === listIdLower) &&
+      p.status !== 'comprado'
+  );
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  const unique: any[] = [];
+  for (const p of raw) {
+    if (!p.id || seenIds.has(p.id)) continue;
+    const norm = (p.nome || '').trim().toLowerCase();
+    const barcode = (p.codigoBarras || '').trim();
+    const key = barcode ? `b_${barcode}` : `n_${norm}`;
+    if (seenKeys.has(key)) continue;
+    seenIds.add(p.id);
+    seenKeys.add(key);
+    unique.push(p);
+  }
+  return unique;
+}
+
 // Synchronize active portal data so external links always resolve
 app.post('/api/sync-portal-data', (req: Request, res: Response) => {
-  const { supplier, list, products, quote } = req.body || {};
+  const { supplier, list, products, quote, replaceForList } = req.body || {};
   if (supplier && supplier.id) {
     const idx = dbState.suppliers.findIndex((s: any) => s.id === supplier.id || s.id?.toLowerCase() === supplier.id?.toLowerCase());
     if (idx >= 0) dbState.suppliers[idx] = { ...dbState.suppliers[idx], ...supplier };
@@ -222,23 +246,53 @@ app.post('/api/sync-portal-data', (req: Request, res: Response) => {
     else dbState.lists.unshift(list);
   }
   if (products && Array.isArray(products)) {
-    products.forEach((p: any) => {
-      const idx = dbState.products.findIndex((prod: any) => prod.id === p.id);
-      if (idx >= 0) {
-        const existingFoto = dbState.products[idx].fotoUrl;
-        const newFoto = p.fotoUrl || existingFoto;
-        dbState.products[idx] = { ...dbState.products[idx], ...p, fotoUrl: newFoto };
-      } else {
-        let resolvedFoto = p.fotoUrl;
-        if (!resolvedFoto) {
-          const match = dbState.products.find(
-            (dp: any) => dp.fotoUrl && dp.nome?.trim().toLowerCase() === p.nome?.trim().toLowerCase()
-          );
-          if (match?.fotoUrl) resolvedFoto = match.fotoUrl;
+    if (replaceForList && list?.id) {
+      const listIdLower = String(list.id).toLowerCase();
+      const existingForList = dbState.products.filter(
+        (prod: any) => prod.listaId === list.id || prod.listaId?.toLowerCase() === listIdLower
+      );
+      const otherListProducts = dbState.products.filter(
+        (prod: any) => prod.listaId !== list.id && prod.listaId?.toLowerCase() !== listIdLower
+      );
+      const purchasedForList = existingForList.filter((prod: any) => prod.status === 'comprado');
+      const incomingIds = new Set(products.map((p: any) => p.id));
+
+      const syncedPending = getUniquePendingListProducts(
+        products.map((p: any) => {
+          const prev = existingForList.find((ep: any) => ep.id === p.id);
+          let resolvedFoto = p.fotoUrl || prev?.fotoUrl || '';
+          if (!resolvedFoto) {
+            const match = dbState.products.find(
+              (dp: any) => dp.fotoUrl && dp.nome?.trim().toLowerCase() === p.nome?.trim().toLowerCase()
+            );
+            if (match?.fotoUrl) resolvedFoto = match.fotoUrl;
+          }
+          return { ...(prev || {}), ...p, fotoUrl: resolvedFoto, status: p.status || 'pendente' };
+        }),
+        list.id
+      );
+
+      const keptPurchased = purchasedForList.filter((prod: any) => !incomingIds.has(prod.id));
+      dbState.products = [...otherListProducts, ...syncedPending, ...keptPurchased];
+    } else {
+      products.forEach((p: any) => {
+        const idx = dbState.products.findIndex((prod: any) => prod.id === p.id);
+        if (idx >= 0) {
+          const existingFoto = dbState.products[idx].fotoUrl;
+          const newFoto = p.fotoUrl || existingFoto;
+          dbState.products[idx] = { ...dbState.products[idx], ...p, fotoUrl: newFoto };
+        } else {
+          let resolvedFoto = p.fotoUrl;
+          if (!resolvedFoto) {
+            const match = dbState.products.find(
+              (dp: any) => dp.fotoUrl && dp.nome?.trim().toLowerCase() === p.nome?.trim().toLowerCase()
+            );
+            if (match?.fotoUrl) resolvedFoto = match.fotoUrl;
+          }
+          dbState.products.push({ ...p, fotoUrl: resolvedFoto });
         }
-        dbState.products.push({ ...p, fotoUrl: resolvedFoto });
-      }
-    });
+      });
+    }
   }
   if (quote && quote.listaId && quote.fornecedorId) {
     const idx = dbState.quotes.findIndex(
@@ -305,10 +359,7 @@ app.get('/api/portal-quote', (req: Request, res: Response) => {
   const list = dbState.lists.find(
     (l: any) => l.id === listId || l.id?.toLowerCase() === listId.toLowerCase()
   );
-  const products = dbState.products
-    .filter(
-      (p: any) => p.listaId === listId || p.listaId?.toLowerCase() === listId.toLowerCase()
-    )
+  const products = getUniquePendingListProducts(dbState.products, listId)
     .map((p: any) => {
       if (!p.fotoUrl) {
         const match = dbState.products.find(

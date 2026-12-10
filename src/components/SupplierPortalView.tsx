@@ -15,7 +15,7 @@ import {
   Check,
 } from 'lucide-react';
 import { Supplier, PurchaseList, ProductItem, SupplierQuote, QuoteItemResponse } from '../types';
-import { formatCurrency, formatBRLInput, parseBRLInput, PRIORITY_CONFIG, resolveProductImage } from '../utils';
+import { formatCurrency, formatBRLInput, parseBRLInput, PRIORITY_CONFIG, resolveProductImage, getPendingListProducts } from '../utils';
 
 interface SupplierPortalViewProps {
   supplier: Supplier;
@@ -61,8 +61,11 @@ export const SupplierPortalView: React.FC<SupplierPortalViewProps> = ({
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  // Products belonging to this list only and not yet purchased
-  const listProducts = products.filter((p) => p.listaId === list.id && p.status !== 'comprado');
+  // Products belonging to this list only, deduplicated & alphabetically sorted matching Lista de Compras
+  const listProducts = useMemo(
+    () => getPendingListProducts(products, list.id),
+    [products, list.id]
+  );
 
   const [items, setItems] = useState<Record<string, QuoteItemResponse>>(() => {
     const init: Record<string, QuoteItemResponse> = {};

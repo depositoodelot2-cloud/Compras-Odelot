@@ -159,6 +159,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
   if (!isOpen) return null;
 
+  const isEditingExisting = Boolean(productToEdit && productToEdit.id);
+
   // Filter catalog suggestions when typing in Nome
   const suggestions = catalog.filter((c) =>
     nome.trim() && c.nome.toLowerCase().includes(nome.toLowerCase())
@@ -382,7 +384,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         {/* Top Header matching Screenshot */}
         <div className="px-6 pt-6 pb-2 flex items-center justify-between">
           <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-            {productToEdit ? 'Editar Produto' : 'Novo Produto'}
+            {isEditingExisting ? 'Editar Produto' : 'Novo Produto'}
           </h2>
           <button
             onClick={onClose}
@@ -820,65 +822,115 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             </div>
           )}
 
-          {/* Action Row: [ ≡+ Salvar na Lista ] [ 🗄️ Salvar na Base ] */}
-          <div className="grid grid-cols-2 gap-2.5 pt-1">
-            <button
-              type="button"
-              disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
-              onClick={() => handleSaveAction(false)}
-              className="py-3 px-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer"
-            >
-              {isUploadingPhoto || isSaving ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <ListPlus className="w-4 h-4" />
-              )}
-              <span>
-                {isUploadingPhoto ? 'Enviando...' : isSaving ? 'Salvando...' : 'Salvar na Lista'}
-              </span>
-            </button>
+          {isEditingExisting ? (
+            <div className="space-y-2.5 pt-1 pb-2">
+              <button
+                type="button"
+                disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
+                onClick={() => handleSaveAction(false)}
+                className="w-full py-4 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-black text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-blue-500/25 active:scale-98 cursor-pointer"
+              >
+                {isUploadingPhoto ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    <span>Enviando foto para o Storage...</span>
+                  </>
+                ) : isSaving ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    <span>Salvando alteração...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-5 h-5 stroke-[2.5]" />
+                    <span>Salvar Alteração</span>
+                  </>
+                )}
+              </button>
 
-            <button
-              type="button"
-              disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
-              onClick={() => handleSaveAction(true, true)}
-              className="py-3 px-3 rounded-2xl bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-200 text-slate-800 font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-2xs cursor-pointer"
-            >
-              {isSaving ? (
-                <Loader2 className="w-4 h-4 animate-spin text-slate-600" />
-              ) : (
-                <Database className="w-4 h-4 text-slate-600" />
-              )}
-              <span>{isSaving ? 'Salvando...' : 'Salvar na Base'}</span>
-            </button>
-          </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
+                  onClick={onClose}
+                  className="py-2.5 px-3 rounded-2xl bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-200 text-slate-600 font-bold text-xs flex items-center justify-center transition-all cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
+                  onClick={() => handleSaveAction(true)}
+                  className="py-2.5 px-3 rounded-2xl bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <Database className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>Salvar e Atualizar Base</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Action Row: [ ≡+ Salvar na Lista ] [ 🗄️ Salvar na Base ] */}
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
+                  onClick={() => handleSaveAction(false)}
+                  className="py-3 px-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                >
+                  {isUploadingPhoto || isSaving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ListPlus className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isUploadingPhoto ? 'Enviando...' : isSaving ? 'Salvando...' : 'Salvar na Lista'}
+                  </span>
+                </button>
 
-          {/* Bottom Primary Button matching Screenshot: [ ✔ Salvar na Lista e na Base de Dados ] */}
-          <div className="pt-1 pb-2">
-            <button
-              type="button"
-              disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
-              onClick={() => handleSaveAction(true)}
-              className="w-full py-4 px-4 rounded-2xl bg-[#5984e8] hover:bg-blue-600 disabled:opacity-60 text-white font-black text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-blue-500/25 active:scale-98 cursor-pointer"
-            >
-              {isUploadingPhoto ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>Enviando foto para o Storage...</span>
-                </>
-              ) : isSaving ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>Salvando na Lista e na Base...</span>
-                </>
-              ) : (
-                <>
-                  <Check className="w-5 h-5 stroke-[2.5]" />
-                  <span>Salvar na Lista e na Base de Dados</span>
-                </>
-              )}
-            </button>
-          </div>
+                <button
+                  type="button"
+                  disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
+                  onClick={() => handleSaveAction(true, true)}
+                  className="py-3 px-3 rounded-2xl bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-200 text-slate-800 font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+                >
+                  {isSaving ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-slate-600" />
+                  ) : (
+                    <Database className="w-4 h-4 text-slate-600" />
+                  )}
+                  <span>{isSaving ? 'Salvando...' : 'Salvar na Base'}</span>
+                </button>
+              </div>
+
+              {/* Bottom Primary Button matching Screenshot: [ ✔ Salvar na Lista e na Base de Dados ] */}
+              <div className="pt-1 pb-2">
+                <button
+                  type="button"
+                  disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
+                  onClick={() => handleSaveAction(true)}
+                  className="w-full py-4 px-4 rounded-2xl bg-[#5984e8] hover:bg-blue-600 disabled:opacity-60 text-white font-black text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-blue-500/25 active:scale-98 cursor-pointer"
+                >
+                  {isUploadingPhoto ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <span>Enviando foto para o Storage...</span>
+                    </>
+                  ) : isSaving ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <span>Salvando na Lista e na Base...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-5 h-5 stroke-[2.5]" />
+                      <span>Salvar na Lista e na Base de Dados</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
