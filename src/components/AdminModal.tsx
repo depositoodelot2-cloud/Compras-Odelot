@@ -33,7 +33,8 @@ import {
   EyeOff,
   ZoomIn,
   AlertCircle,
-  Loader2
+  Loader2,
+  Database
 } from 'lucide-react';
 import { UserProfile, Supplier, PurchaseList, ProductItem, CatalogProduct, Priority } from '../types';
 import { USER_AVATAR_COLORS, getUserColorHex, capitalizeWords } from '../utils';
@@ -43,6 +44,7 @@ import { ImageZoomModal } from './ImageZoomModal';
 import { compressImageToBlob } from '../utils/imageUtils';
 import {
   syncAllLocalToFirestore,
+  exportFirestoreBackup,
   uploadImageBlobToStorage,
   translateStorageError,
   isBase64ImageUrl,
@@ -220,6 +222,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     message: string;
   } | null>(null);
   const [copiedRules, setCopiedRules] = useState(false);
+  const [isExportingBackup, setIsExportingBackup] = useState(false);
+  const [backupStatus, setBackupStatus] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [migrationState, setMigrationState] = useState<{
     running: boolean;
     current: number;
@@ -647,6 +654,45 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleExportFirestoreBackup = async () => {
+    if (isExportingBackup) return;
+    setIsExportingBackup(true);
+    setBackupStatus(null);
+    try {
+      const backup = await exportFirestoreBackup();
+      const jsonString = JSON.stringify(backup, null, 2);
+      const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `backup_catalogo_${(backup.projectId || 'app').toLowerCase()}_${timestamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      setBackupStatus({
+        type: 'success',
+        message: `Backup exportado com sucesso! ${backup.counts.catalog} produto(s) do Catálogo lido(s) do Firestore.`,
+      });
+    } catch (err: any) {
+      let friendlyMsg = err?.message || 'Não foi possível ler os dados do Firestore para gerar o backup.';
+      try {
+        const parsed = JSON.parse(friendlyMsg);
+        if (parsed?.error) {
+          friendlyMsg = `Permissão negada ao ler "${parsed.path || 'Firestore'}": ${parsed.error}`;
+        }
+      } catch {}
+      setBackupStatus({
+        type: 'error',
+        message: friendlyMsg,
+      });
+    } finally {
+      setIsExportingBackup(false);
+    }
+  };
+
   const handleImportCSV = () => {
     if (!csvText.trim()) return;
     const lines = csvText.split('\n');
@@ -843,23 +889,23 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-200">
+      <div className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] transition-colors">
         {/* Header - compact layout to prioritize screen space */}
-        <div className="px-4 py-2.5 sm:px-5 sm:py-3 border-b border-slate-100 flex items-center justify-between bg-white relative">
+        <div className="px-4 py-2.5 sm:px-5 sm:py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-900 relative">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <div className="w-6 h-6 rounded-lg bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center shrink-0">
-              <Shield className="w-3.5 h-3.5 text-blue-600" />
+            <div className="w-6 h-6 rounded-lg bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+              <Shield className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
             </div>
 
-            <h2 className="text-base sm:text-lg font-black text-slate-900 leading-tight truncate">
+            <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100 leading-tight truncate">
               Configurações
             </h2>
           </div>
 
           <button
             onClick={onClose}
-            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors cursor-pointer shrink-0 ml-2"
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer shrink-0 ml-2"
             title="Fechar"
           >
             <X className="w-4 h-4" />
@@ -867,18 +913,18 @@ export const AdminModal: React.FC<AdminModalProps> = ({
         </div>
 
         {/* System Modules Cards - compact version */}
-        <div className="px-5 py-2.5 bg-slate-50/60 border-b border-slate-100">
+        <div className="px-5 py-2.5 bg-slate-50/60 dark:bg-slate-950/60 border-b border-slate-100 dark:border-slate-800">
           <div className="grid grid-cols-3 gap-2">
             {/* Google Sheets / Planilhas */}
             <button
               onClick={() => setActiveTab('planilhas')}
               className={`py-2 px-1.5 rounded-xl border text-center flex flex-col items-center justify-center transition-all cursor-pointer ${
                 activeTab === 'planilhas'
-                  ? 'bg-emerald-50 border-emerald-300 ring-2 ring-emerald-400/30 text-emerald-800 shadow-2xs'
-                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 ring-2 ring-emerald-400/30 text-emerald-800 dark:text-emerald-300 shadow-2xs'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
-              <div className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center mb-1">
+              <div className="w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mb-1">
                 <FileSpreadsheet className="w-3.5 h-3.5" />
               </div>
               <span className="text-xs font-bold truncate max-w-full">Planilhas</span>
@@ -889,11 +935,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               onClick={() => setActiveTab('catalogo')}
               className={`py-2 px-1.5 rounded-xl border text-center flex flex-col items-center justify-center transition-all cursor-pointer ${
                 activeTab === 'catalogo'
-                  ? 'bg-blue-50 border-blue-300 ring-2 ring-blue-400/30 text-blue-800 shadow-2xs'
-                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                  ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-700 ring-2 ring-blue-400/30 text-blue-800 dark:text-blue-300 shadow-2xs'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
-              <div className="w-6 h-6 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center mb-1">
+              <div className="w-6 h-6 rounded-lg bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-400 flex items-center justify-center mb-1">
                 <Package className="w-3.5 h-3.5" />
               </div>
               <span className="text-xs font-bold truncate max-w-full">Catálogo</span>
@@ -904,11 +950,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               onClick={() => setActiveTab('fornecedores')}
               className={`py-2 px-1.5 rounded-xl border text-center flex flex-col items-center justify-center transition-all cursor-pointer ${
                 activeTab === 'fornecedores'
-                  ? 'bg-indigo-50 border-indigo-300 ring-2 ring-indigo-400/30 text-indigo-800 shadow-2xs'
-                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 ring-2 ring-indigo-400/30 text-indigo-800 dark:text-indigo-300 shadow-2xs'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
-              <div className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center mb-1">
+              <div className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-400 flex items-center justify-center mb-1">
                 <Truck className="w-3.5 h-3.5" />
               </div>
               <span className="text-xs font-bold truncate max-w-full">Fornecedores</span>
@@ -918,11 +964,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
         {/* Tab Controls Bar */}
         {activeTab !== 'usuarios' && (
-          <div className="px-5 py-3 flex items-center justify-between gap-2 border-b border-slate-100 overflow-x-auto no-scrollbar">
+          <div className="px-5 py-3 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 overflow-x-auto no-scrollbar">
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setActiveTab('usuarios')}
-                className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
+                className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
               >
                 <Users className="w-3.5 h-3.5" />
                 <span>Usuários</span>
@@ -941,7 +987,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
             <button
               onClick={onClose}
-              className="flex items-center gap-1 text-xs font-bold text-rose-600 hover:text-rose-700 cursor-pointer shrink-0"
+              className="flex items-center gap-1 text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Sair do Admin</span>
@@ -965,8 +1011,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   }}
                   className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
                     !showNewUserForm && !showSwitchDropdown
-                      ? 'bg-blue-100 text-blue-800 ring-1 ring-blue-300'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300 ring-1 ring-blue-300 dark:ring-blue-700'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
                   <Users className="w-3.5 h-3.5" />
@@ -978,8 +1024,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   onClick={handleOpenNewUser}
                   className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
                     showNewUserForm && !editingUser
-                      ? 'bg-blue-100 text-blue-800 ring-1 ring-blue-300'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300 ring-1 ring-blue-300 dark:ring-blue-700'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
                   <UserPlus className="w-3.5 h-3.5" />
@@ -991,8 +1037,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   onClick={() => setShowSwitchDropdown(!showSwitchDropdown)}
                   className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
                     showSwitchDropdown
-                      ? 'bg-blue-100 text-blue-800 ring-1 ring-blue-300'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300 ring-1 ring-blue-300 dark:ring-blue-700'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
                   <Users className="w-3.5 h-3.5" />
@@ -1002,15 +1048,15 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
               {/* Quick Switch Dropdown */}
               {showSwitchDropdown && (
-                <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2 mb-2 animate-in fade-in duration-150">
+                <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2 mb-2 animate-in fade-in duration-150">
                   <div className="flex items-center justify-between">
-                    <p className="text-[11px] font-extrabold uppercase text-slate-600 tracking-wide">
+                    <p className="text-[11px] font-extrabold uppercase text-slate-600 dark:text-slate-300 tracking-wide">
                       Alternar Usuário Ativo
                     </p>
                     <button
                       type="button"
                       onClick={() => setShowSwitchDropdown(false)}
-                      className="text-xs text-slate-400 hover:text-slate-600 font-bold"
+                      className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-bold"
                     >
                       Fechar
                     </button>
@@ -1031,8 +1077,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           }}
                           className={`w-full p-2.5 rounded-xl flex items-center justify-between text-left transition-all cursor-pointer ${
                             isCurrent
-                              ? 'bg-blue-50/80 border border-blue-200'
-                              : 'hover:bg-white bg-white/70 border border-slate-200/80'
+                              ? 'bg-blue-50/80 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/70'
+                              : 'hover:bg-white dark:hover:bg-slate-800 bg-white/70 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700'
                           }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
@@ -1043,20 +1089,20 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                               {u.avatar || u.nome.charAt(0)}
                             </div>
                             <div className="min-w-0">
-                              <span className="text-xs font-bold text-slate-900 block truncate">
+                              <span className="text-xs font-bold text-slate-900 dark:text-slate-100 block truncate">
                                 {u.nome}
                               </span>
-                              <span className="text-[10px] text-slate-500 block truncate">
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">
                                 {u.cargo} • @{u.username || u.email.split('@')[0]}
                               </span>
                             </div>
                           </div>
                           {isCurrent ? (
-                            <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
+                            <span className="text-[10px] font-bold text-blue-700 dark:text-blue-300 bg-blue-100 dark:bg-blue-900/70 px-2 py-0.5 rounded-full">
                               Ativo
                             </span>
                           ) : (
-                            <span className="text-xs font-semibold text-blue-600">
+                            <span className="text-xs font-semibold text-blue-600 dark:text-blue-400">
                               Entrar →
                             </span>
                           )}
@@ -1073,13 +1119,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   onSubmit={handleSaveUserSubmit}
                   className="space-y-4 pt-1 animate-in fade-in duration-150"
                 >
-                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
                     {editingUser ? 'Editar Usuário' : 'Novo Usuário'}
                   </h3>
 
                   {/* NOME COMPLETO * */}
                   <div>
-                    <label className="text-[10px] sm:text-[11px] font-extrabold uppercase text-slate-700 tracking-wide block mb-1">
+                    <label className="text-[10px] sm:text-[11px] font-extrabold uppercase text-slate-700 dark:text-slate-300 tracking-wide block mb-1">
                       NOME COMPLETO <span className="text-rose-500">*</span>
                     </label>
                     <input
@@ -1088,13 +1134,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       placeholder="Ex: Anacleto (Gerente)"
                       value={newUserName}
                       onChange={(e) => setNewUserName(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 focus:bg-white focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 shadow-2xs"
+                      className="w-full px-3.5 py-2.5 bg-slate-50/70 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-2xs"
                     />
                   </div>
 
                   {/* USUÁRIO DE ACESSO * */}
                   <div>
-                    <label className="text-[10px] sm:text-[11px] font-extrabold uppercase text-slate-700 tracking-wide block mb-1">
+                    <label className="text-[10px] sm:text-[11px] font-extrabold uppercase text-slate-700 dark:text-slate-300 tracking-wide block mb-1">
                       USUÁRIO DE ACESSO <span className="text-rose-500">*</span>
                     </label>
                     <input
@@ -1103,13 +1149,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       placeholder="Ex: admin"
                       value={newUserUsername}
                       onChange={(e) => setNewUserUsername(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 focus:bg-white focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 shadow-2xs"
+                      className="w-full px-3.5 py-2.5 bg-slate-50/70 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-2xs"
                     />
                   </div>
 
                   {/* SENHA DE ACESSO */}
                   <div>
-                    <label className="text-[10px] sm:text-[11px] font-extrabold uppercase text-slate-700 tracking-wide block mb-1">
+                    <label className="text-[10px] sm:text-[11px] font-extrabold uppercase text-slate-700 dark:text-slate-300 tracking-wide block mb-1">
                       SENHA DE ACESSO
                     </label>
                     <input
@@ -1117,13 +1163,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       placeholder="Ex: 123"
                       value={newUserSenha}
                       onChange={(e) => setNewUserSenha(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 focus:bg-white focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 shadow-2xs"
+                      className="w-full px-3.5 py-2.5 bg-slate-50/70 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-2xs"
                     />
                   </div>
 
                   {/* TIPO DE CONTA (POSIÇÃO) */}
                   <div>
-                    <label className="text-[10px] sm:text-[11px] font-extrabold uppercase text-slate-700 tracking-wide block mb-1">
+                    <label className="text-[10px] sm:text-[11px] font-extrabold uppercase text-slate-700 dark:text-slate-300 tracking-wide block mb-1">
                       TIPO DE CONTA (POSIÇÃO)
                     </label>
                     <input
@@ -1131,13 +1177,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       placeholder="Ex: Gerente, Comprador, Estoquista, Almoxarife..."
                       value={newUserCargo}
                       onChange={(e) => setNewUserCargo(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 focus:bg-white focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 shadow-2xs"
+                      className="w-full px-3.5 py-2.5 bg-slate-50/70 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-2xs"
                     />
                   </div>
 
                   {/* COR DO AVATAR / IDENTIFICADOR */}
                   <div>
-                    <label className="text-[10px] sm:text-[11px] font-extrabold uppercase text-slate-700 tracking-wide block mb-2">
+                    <label className="text-[10px] sm:text-[11px] font-extrabold uppercase text-slate-700 dark:text-slate-300 tracking-wide block mb-2">
                       COR DO AVATAR / IDENTIFICADOR
                     </label>
                     <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap pt-0.5">
@@ -1152,7 +1198,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             style={{ backgroundColor: colorHex }}
                             className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full transition-all cursor-pointer relative ${
                               isSelected
-                                ? 'ring-3 ring-slate-800 ring-offset-2 scale-110 shadow-xs'
+                                ? 'ring-3 ring-slate-800 dark:ring-white ring-offset-2 dark:ring-offset-slate-900 scale-110 shadow-xs'
                                 : 'hover:scale-105 opacity-90 hover:opacity-100 shadow-2xs'
                             }`}
                             title={`Selecionar cor ${colorHex}`}
@@ -1169,23 +1215,23 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         type="checkbox"
                         checked={newUserAtivo}
                         onChange={(e) => setNewUserAtivo(e.target.checked)}
-                        className="mt-0.5 w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300 accent-blue-600 cursor-pointer shrink-0"
+                        className="mt-0.5 w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300 dark:border-slate-600 accent-blue-600 cursor-pointer shrink-0"
                       />
-                      <span className="text-xs font-medium text-slate-700 leading-snug">
+                      <span className="text-xs font-medium text-slate-700 dark:text-slate-300 leading-snug">
                         Usuário ativo (pode adicionar e gerenciar produtos na loja)
                       </span>
                     </label>
                   </div>
 
                   {/* Action Buttons: Cancelar / Salvar Usuário */}
-                  <div className="flex items-center justify-between pt-4 border-t border-slate-100">
+                  <div className="flex items-center justify-between pt-4 border-t border-slate-100 dark:border-slate-800">
                     <button
                       type="button"
                       onClick={() => {
                         setShowNewUserForm(false);
                         setEditingUser(null);
                       }}
-                      className="text-xs sm:text-sm font-bold text-slate-700 hover:text-slate-900 px-4 py-2 cursor-pointer transition-colors"
+                      className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white px-4 py-2 cursor-pointer transition-colors"
                     >
                       Cancelar
                     </button>
@@ -1202,13 +1248,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 /* User Cards List - with distinct user color */
                 <div className="space-y-2">
                   <div className="flex items-center justify-between pb-1">
-                    <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-400">
                       Colaboradores Cadastrados ({users.length})
                     </span>
                     <button
                       type="button"
                       onClick={handleOpenNewUser}
-                      className="text-xs font-bold text-blue-600 hover:text-blue-800 cursor-pointer flex items-center gap-1"
+                      className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 cursor-pointer flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Adicionar Usuário</span>
@@ -1217,8 +1263,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                   {/* Banner de Confirmação de Troca de Usuário */}
                   {switchToastMessage && (
-                    <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2 animate-in fade-in duration-150">
-                      <Check className="w-4 h-4 text-emerald-600 stroke-[3] shrink-0" />
+                    <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-2 animate-in fade-in duration-150">
+                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 stroke-[3] shrink-0" />
                       <span>{switchToastMessage}</span>
                     </div>
                   )}
@@ -1230,10 +1276,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     return (
                       <div
                         key={u.id}
-                        className={`p-2.5 sm:p-3 bg-white rounded-xl border shadow-2xs transition-all space-y-2 ${
+                        className={`p-2.5 sm:p-3 bg-white dark:bg-slate-900 rounded-xl border shadow-2xs transition-all space-y-2 ${
                           isCurrent
-                            ? 'border-blue-400 ring-2 ring-blue-500/20'
-                            : 'border-slate-200/90 hover:border-blue-300'
+                            ? 'border-blue-400 dark:border-blue-600 ring-2 ring-blue-500/20'
+                            : 'border-slate-200/90 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700'
                         }`}
                       >
                         {/* Top: Avatar & User Info */}
@@ -1248,39 +1294,39 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-xs font-bold text-slate-900 truncate">
+                              <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                                 {u.nome}
                               </span>
                               {u.role === 'admin' && (
-                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-black bg-blue-100 text-blue-800 leading-none">
+                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-black bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300 leading-none">
                                   Admin
                                 </span>
                               )}
                               {isCurrent && (
-                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-black bg-emerald-100 text-emerald-800 leading-none">
+                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-black bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 leading-none">
                                   Você
                                 </span>
                               )}
                               {u.ativo === false && (
-                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-slate-100 text-slate-500 leading-none">
+                                <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 leading-none">
                                   Inativo
                                 </span>
                               )}
                             </div>
 
-                            <p className="text-[10.5px] text-slate-500 truncate mt-0.5">
+                            <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                               @{u.username || u.email.split('@')[0]} • {u.cargo}
                             </p>
                           </div>
                         </div>
 
                         {/* Bottom: Action Buttons */}
-                        <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t border-slate-100">
+                        <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800">
                           {/* Botão EDITAR: somente o ícone do lápis */}
                           <button
                             type="button"
                             onClick={() => handleOpenEditUser(u)}
-                            className="w-7 h-7 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 flex items-center justify-center border border-blue-200/80 cursor-pointer shadow-2xs transition-colors"
+                            className="w-7 h-7 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 flex items-center justify-center border border-blue-200/80 dark:border-blue-800/60 cursor-pointer shadow-2xs transition-colors"
                             title="Editar dados deste usuário"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
@@ -1288,8 +1334,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                           {/* Botão Entrar ou Indicador Conectado */}
                           {isCurrent ? (
-                            <div className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black flex items-center gap-1 shadow-2xs">
-                              <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
+                            <div className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 text-xs font-black flex items-center gap-1 shadow-2xs">
+                              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 stroke-[3]" />
                               <span>Conectado</span>
                             </div>
                           ) : (
@@ -1300,7 +1346,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                 setSwitchToastMessage(`Você agora está conectado como ${u.nome} (${u.cargo || u.role})!`);
                                 setTimeout(() => setSwitchToastMessage(null), 3500);
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-blue-600 hover:text-white text-xs font-bold cursor-pointer transition-colors shadow-2xs flex items-center gap-1"
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-blue-600 dark:hover:bg-blue-600 hover:text-white text-xs font-bold cursor-pointer transition-colors shadow-2xs flex items-center gap-1"
                               title="Alternar para este usuário"
                             >
                               <UserCheck className="w-3.5 h-3.5" />
@@ -1319,8 +1365,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             }}
                             className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
                               u.ativo !== false
-                                ? 'text-emerald-600 hover:bg-emerald-50'
-                                : 'text-slate-400 hover:bg-slate-100'
+                                ? 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
+                                : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
                             }`}
                             title={
                               u.ativo !== false
@@ -1334,8 +1380,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           {/* Botão Excluir */}
                           {users.length > 1 && !isCurrent && (
                             userToDeleteId === u.id ? (
-                              <div className="flex items-center gap-1 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded-lg animate-in fade-in duration-150">
-                                <span className="text-[10px] font-bold text-rose-700">Excluir?</span>
+                              <div className="flex items-center gap-1 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/60 px-1.5 py-0.5 rounded-lg animate-in fade-in duration-150">
+                                <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300">Excluir?</span>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1349,7 +1395,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => setUserToDeleteId(null)}
-                                  className="px-1.5 py-0.5 bg-slate-200 text-slate-700 rounded text-[10px] font-bold cursor-pointer"
+                                  className="px-1.5 py-0.5 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded text-[10px] font-bold cursor-pointer"
                                 >
                                   Não
                                 </button>
@@ -1358,7 +1404,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setUserToDeleteId(u.id)}
-                                className="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer transition-colors"
+                                className="w-7 h-7 rounded-lg text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center justify-center cursor-pointer transition-colors"
                                 title="Excluir Usuário"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1380,11 +1426,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               {showNewSupplierForm && (
                 <form
                   onSubmit={handleSaveSupplierSubmit}
-                  className="p-4 bg-indigo-50/70 rounded-2xl border border-indigo-200 space-y-3"
+                  className="p-4 bg-indigo-50/70 dark:bg-indigo-950/40 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 space-y-3"
                 >
                   <div className="flex items-center justify-between">
-                    <p className="text-xs font-black uppercase text-indigo-900 flex items-center gap-1.5">
-                      <Edit2 className="w-4 h-4 text-indigo-600" />
+                    <p className="text-xs font-black uppercase text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                      <Edit2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                       <span>{editingSupplier ? 'Editar Fornecedor' : 'Cadastrar Novo Fornecedor / Fábrica'}</span>
                     </p>
                     <button
@@ -1393,13 +1439,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         setShowNewSupplierForm(false);
                         setEditingSupplier(null);
                       }}
-                      className="text-xs text-slate-400 hover:text-slate-600 font-bold"
+                      className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-bold"
                     >
                       Cancelar
                     </button>
                   </div>
                   <div>
-                    <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                    <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                       Razão Social / Nome Fantasia
                     </label>
                     <input
@@ -1408,12 +1454,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       placeholder="Ex: Tigre Distribuidor Nordeste"
                       value={newSupplierName}
                       onChange={(e) => setNewSupplierName(e.target.value)}
-                      className="w-full px-3 py-2 bg-white rounded-xl border border-slate-300 text-xs font-semibold outline-hidden"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-800 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                         E-mail de Acesso
                       </label>
                       <input
@@ -1421,11 +1467,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         placeholder="vendas@fornecedor.com.br"
                         value={newSupplierEmail}
                         onChange={(e) => setNewSupplierEmail(e.target.value)}
-                        className="w-full px-3 py-2 bg-white rounded-xl border border-slate-300 text-xs font-semibold outline-hidden"
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden"
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                         WhatsApp / Telefone
                       </label>
                       <input
@@ -1433,12 +1479,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         placeholder="31999998888"
                         value={newSupplierPhone}
                         onChange={(e) => setNewSupplierPhone(e.target.value)}
-                        className="w-full px-3 py-2 bg-white rounded-xl border border-slate-300 text-xs font-semibold outline-hidden"
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden"
                       />
                     </div>
                   </div>
                   <div>
-                    <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                    <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                       Nome do Representante / Vendedor
                     </label>
                     <input
@@ -1446,16 +1492,16 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       placeholder="Ex: Roberto Vendas"
                       value={newSupplierContact}
                       onChange={(e) => setNewSupplierContact(e.target.value)}
-                      className="w-full px-3 py-2 bg-white rounded-xl border border-slate-300 text-xs font-semibold outline-hidden"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-800 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden"
                     />
                   </div>
 
                   {/* ÁREA DE GERAR / DEFINIR SENHA DO FORNECEDOR */}
-                  <div className="p-3 bg-indigo-50/70 rounded-xl border border-indigo-200/80 space-y-2">
+                  <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/60 rounded-xl border border-indigo-200/80 dark:border-indigo-800/60 space-y-2">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
-                        <KeyRound className="w-3.5 h-3.5 text-indigo-700" />
-                        <label className="text-[11px] font-extrabold uppercase text-indigo-900 tracking-wide">
+                        <KeyRound className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-400" />
+                        <label className="text-[11px] font-extrabold uppercase text-indigo-900 dark:text-indigo-200 tracking-wide">
                           Senha de Acesso do Fornecedor
                         </label>
                       </div>
@@ -1481,12 +1527,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           placeholder="Digite ou clique em Gerar Senha..."
                           value={newSupplierSenha}
                           onChange={(e) => setNewSupplierSenha(e.target.value)}
-                          className="w-full pl-3 pr-8 py-2 bg-white rounded-xl border border-indigo-200 text-xs font-mono font-bold text-slate-800 outline-hidden focus:border-indigo-500 shadow-2xs"
+                          className="w-full pl-3 pr-8 py-2 bg-white dark:bg-slate-900 rounded-xl border border-indigo-200 dark:border-indigo-800/70 text-xs font-mono font-bold text-slate-800 dark:text-slate-100 outline-hidden focus:border-indigo-500 shadow-2xs"
                         />
                         <button
                           type="button"
                           onClick={() => setShowSupplierPassword(!showSupplierPassword)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer p-0.5"
                           title={showSupplierPassword ? 'Ocultar senha' : 'Ver senha'}
                         >
                           {showSupplierPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -1504,7 +1550,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 border transition-colors cursor-pointer shadow-2xs shrink-0 ${
                           copiedSupplierPassword
                             ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+                            : 'bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-700 hover:bg-indigo-50 dark:hover:bg-slate-700'
                         }`}
                         title="Copiar senha do fornecedor"
                       >
@@ -1522,7 +1568,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       </button>
                     </div>
 
-                    <p className="text-[10.5px] text-indigo-800/80 leading-snug">
+                    <p className="text-[10.5px] text-indigo-800/80 dark:text-indigo-300/80 leading-snug">
                       • Esta senha é exclusiva deste fornecedor para acessar a cotação e preencher os preços.
                     </p>
                   </div>
@@ -1541,26 +1587,26 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 {suppliers.map((s) => (
                   <div
                     key={s.id}
-                    className="p-3.5 bg-white rounded-2xl border border-slate-200 shadow-2xs hover:border-indigo-300 transition-all flex items-start justify-between gap-3"
+                    className="p-3.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700 transition-all flex items-start justify-between gap-3"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <h4 className="text-xs font-bold text-slate-900">{s.nome}</h4>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                        <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100">{s.nome}</h4>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300">
                           Ativo
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                         Contato: {s.contatoNome} • {s.email}
                       </p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
                         WhatsApp: {s.telefone}
                       </p>
                       <div className="flex items-center gap-2 mt-1.5">
-                        <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-                          <KeyRound className="w-3 h-3 text-slate-400" />
+                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                          <KeyRound className="w-3 h-3 text-slate-400 dark:text-slate-500" />
                           Senha:
-                          <span className="font-mono font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100 text-[11px]">
+                          <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-1.5 py-0.5 rounded border border-indigo-100 dark:border-indigo-800/60 text-[11px]">
                             {s.senha || 'forn#2026'}
                           </span>
                         </span>
@@ -1571,13 +1617,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             setCopiedSupplierCardId(s.id);
                             setTimeout(() => setCopiedSupplierCardId(null), 2000);
                           }}
-                          className="px-1.5 py-0.5 text-[10px] font-bold text-slate-500 hover:text-indigo-700 bg-slate-100 hover:bg-indigo-50 rounded border border-slate-200 transition-colors flex items-center gap-1 cursor-pointer"
+                          className="px-1.5 py-0.5 text-[10px] font-bold text-slate-500 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 rounded border border-slate-200 dark:border-slate-700 transition-colors flex items-center gap-1 cursor-pointer"
                           title="Copiar senha"
                         >
                           {copiedSupplierCardId === s.id ? (
                             <>
-                              <Check className="w-3 h-3 text-emerald-600 stroke-[3]" />
-                              <span className="text-emerald-700">Copiada</span>
+                              <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 stroke-[3]" />
+                              <span className="text-emerald-700 dark:text-emerald-300">Copiada</span>
                             </>
                           ) : (
                             <>
@@ -1593,7 +1639,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       {/* Botão EDITAR FORNECEDOR */}
                       <button
                         onClick={() => handleOpenEditSupplier(s)}
-                        className="px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold flex items-center gap-1 border border-indigo-200 cursor-pointer shadow-2xs"
+                        className="px-2.5 py-1 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-xs font-bold flex items-center gap-1 border border-indigo-200 dark:border-indigo-800/60 cursor-pointer shadow-2xs"
                         title="Editar fornecedor"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
@@ -1601,8 +1647,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       </button>
 
                       {supplierToDeleteId === s.id ? (
-                        <div className="flex items-center gap-1 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded-lg animate-in fade-in duration-150">
-                          <span className="text-[10px] font-bold text-rose-700">Excluir?</span>
+                        <div className="flex items-center gap-1 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/60 px-1.5 py-0.5 rounded-lg animate-in fade-in duration-150">
+                          <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300">Excluir?</span>
                           <button
                             type="button"
                             onClick={() => {
@@ -1616,7 +1662,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setSupplierToDeleteId(null)}
-                            className="px-1.5 py-0.5 bg-slate-200 text-slate-700 rounded text-[10px] font-bold cursor-pointer"
+                            className="px-1.5 py-0.5 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded text-[10px] font-bold cursor-pointer"
                           >
                             Não
                           </button>
@@ -1625,7 +1671,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setSupplierToDeleteId(s.id)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg transition-colors cursor-pointer"
+                          className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 rounded-lg transition-colors cursor-pointer"
                           title="Excluir"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1642,12 +1688,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           {activeTab === 'planilhas' && (
             <div className="space-y-4">
               {/* Informações de Conexão e Sessão */}
-              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between gap-3 flex-wrap">
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800">
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300">
                     Sessão Admin Ativa
                   </span>
-                  <span className="px-2.5 py-1 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5 shadow-2xs">
+                  <span className="px-2.5 py-1 rounded-full text-[10.5px] font-bold bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 flex items-center gap-1.5 shadow-2xs">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                     Firebase: {(firebaseConfig as any).projectId || 'Conectado'}
                   </span>
@@ -1669,32 +1715,32 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 <div
                   className={`p-3 rounded-xl border text-xs font-medium animate-in fade-in flex flex-col gap-1.5 ${
                     syncStatus.type === 'success'
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300'
                       : syncStatus.type === 'permission'
-                      ? 'bg-amber-50 border-amber-300 text-amber-900'
-                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                      ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700/70 text-amber-900 dark:text-amber-200'
+                      : 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800/60 text-rose-800 dark:text-rose-300'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 font-bold">
-                      {syncStatus.type === 'success' && <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
+                      {syncStatus.type === 'success' && <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />}
                       <span>{syncStatus.message}</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setSyncStatus(null)}
-                      className="text-slate-400 hover:text-slate-700 text-xs cursor-pointer p-0.5"
+                      className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 text-xs cursor-pointer p-0.5"
                     >
                       ✕
                     </button>
                   </div>
 
                   {syncStatus.type === 'permission' && (
-                    <div className="pt-1.5 border-t border-amber-200/80 text-[11px] leading-relaxed space-y-1.5">
+                    <div className="pt-1.5 border-t border-amber-200/80 dark:border-amber-800/60 text-[11px] leading-relaxed space-y-1.5">
                       <p>
                         Para autorizar gravação no seu Firestore, acesse a aba <strong>Regras (Rules)</strong> no Firebase Console e publique:
                       </p>
-                      <pre className="p-2 bg-slate-900 text-emerald-400 rounded-lg text-[10px] font-mono overflow-x-auto select-all">
+                      <pre className="p-2 bg-slate-900 dark:bg-slate-950 text-emerald-400 rounded-lg text-[10px] font-mono overflow-x-auto select-all border border-slate-800">
                         {`rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /{document=**} {\n      allow read, write: if true;\n    }\n  }\n}`}
                       </pre>
                       <div className="flex items-center gap-2 pt-0.5">
@@ -1709,10 +1755,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           href={`https://console.firebase.google.com/project/${(firebaseConfig as any).projectId || 'app-compra-8cae5'}/firestore/rules`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-bold rounded-lg text-[10.5px] cursor-pointer transition-colors inline-flex items-center gap-1"
+                          className="px-2.5 py-1 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-lg text-[10.5px] cursor-pointer transition-colors inline-flex items-center gap-1"
                         >
                           <span>Abrir Firebase Console</span>
-                          <ExternalLink className="w-3 h-3 text-slate-400" />
+                          <ExternalLink className="w-3 h-3 text-slate-400 dark:text-slate-500" />
                         </a>
                       </div>
                     </div>
@@ -1721,26 +1767,26 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               )}
 
               {/* Migração de Fotos Antigas (Base64 -> Firebase Storage) */}
-              <div className="p-4 bg-blue-50/70 rounded-2xl border border-blue-200 space-y-2.5">
+              <div className="p-4 bg-blue-50/70 dark:bg-blue-950/40 rounded-2xl border border-blue-200 dark:border-blue-800/60 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <h4 className="text-xs font-black text-blue-950 uppercase flex items-center gap-1.5">
-                    <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
+                  <h4 className="text-xs font-black text-blue-950 dark:text-blue-200 uppercase flex items-center gap-1.5">
+                    <ImageIcon className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                     <span>Fotos no Firebase Storage</span>
                   </h4>
-                  <span className="text-[10px] font-bold px-2 py-0.5 bg-blue-100 text-blue-800 rounded-full">
+                  <span className="text-[10px] font-bold px-2 py-0.5 bg-blue-100 dark:bg-blue-900/70 text-blue-800 dark:text-blue-200 rounded-full">
                     {totalLegacyPhotos > 0
                       ? `${totalLegacyPhotos} foto(s) em base64 pendente(s)`
                       : 'Tudo migrado'}
                   </span>
                 </div>
 
-                <p className="text-[11px] text-blue-900/80 leading-relaxed">
+                <p className="text-[11px] text-blue-900/80 dark:text-blue-300/90 leading-relaxed">
                   Converta fotos antigas salvas em base64 ({legacyBase64Products.length} produtos e {legacyBase64Catalog.length} itens do catálogo) para arquivos otimizados WebP no Firebase Storage.
                 </p>
 
                 {migrationState.running && migrationState.total > 0 && (
                   <div className="space-y-1.5 pt-0.5">
-                    <div className="flex items-center justify-between text-[11px] font-bold text-blue-800">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-blue-800 dark:text-blue-300">
                       <span className="truncate pr-2">
                         Migrando: {migrationState.currentItemName || '...'}
                       </span>
@@ -1749,7 +1795,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         {Math.round((migrationState.current / migrationState.total) * 100)}%)
                       </span>
                     </div>
-                    <div className="w-full h-2 bg-blue-200 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-blue-200 dark:bg-blue-950 rounded-full overflow-hidden">
                       <div
                         className="h-full bg-blue-600 transition-all duration-200"
                         style={{
@@ -1761,15 +1807,15 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 )}
 
                 {migrationState.errorMessage && (
-                  <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-[11px] text-rose-800 font-medium">
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div className="p-2.5 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/60 rounded-xl flex items-start gap-2 text-[11px] text-rose-800 dark:text-rose-300 font-medium">
+                    <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                     <span className="flex-1 leading-snug">{migrationState.errorMessage}</span>
                   </div>
                 )}
 
                 {migrationState.completedMessage && (
-                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2 text-[11px] text-emerald-800 font-semibold">
-                    <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 rounded-xl flex items-start gap-2 text-[11px] text-emerald-800 dark:text-emerald-300 font-semibold">
+                    <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                     <span className="flex-1 leading-snug">{migrationState.completedMessage}</span>
                   </div>
                 )}
@@ -1796,11 +1842,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 </button>
               </div>
 
-              <div className="p-4 bg-emerald-50/80 rounded-2xl border border-emerald-200">
-                <h4 className="text-xs font-black text-emerald-900 uppercase mb-1">
+              <div className="p-4 bg-emerald-50/80 dark:bg-emerald-950/40 rounded-2xl border border-emerald-200 dark:border-emerald-800/60">
+                <h4 className="text-xs font-black text-emerald-900 dark:text-emerald-200 uppercase mb-1">
                   Exportar Lista Atual ({activeList?.nome || 'Lista Atual'})
                 </h4>
-                <p className="text-xs text-emerald-800 mb-3">
+                <p className="text-xs text-emerald-800 dark:text-emerald-300/90 mb-3">
                   Baixe a lista de produtos com prioridades, quantidades e marcas para abrir no Excel ou Google Planilhas.
                 </p>
                 <button
@@ -1812,14 +1858,66 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 </button>
               </div>
 
+              {/* Exportar Backup do Catálogo JSON (Somente Leitura do Firestore) */}
+              <div className="p-4 bg-indigo-50/70 dark:bg-indigo-950/40 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h4 className="text-xs font-black text-indigo-950 dark:text-indigo-200 uppercase flex items-center gap-1.5">
+                    <Database className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                    <span>Backup do Catálogo (JSON)</span>
+                  </h4>
+                  <span className="text-[10px] font-bold px-2 py-0.5 bg-indigo-100 dark:bg-indigo-900/70 text-indigo-800 dark:text-indigo-200 rounded-full">
+                    Somente leitura
+                  </span>
+                </div>
+                <p className="text-[11px] text-indigo-900/80 dark:text-indigo-300/90 leading-relaxed">
+                  Lê diretamente o Firestore sem alterar nenhum dado e baixa um arquivo JSON somente com todos os produtos cadastrados na aba Catálogo, mantendo todos os campos e IDs.
+                </p>
+
+                {backupStatus && (
+                  <div
+                    className={`p-2.5 rounded-xl border text-[11px] flex items-start gap-2 ${
+                      backupStatus.type === 'success'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 font-semibold'
+                        : 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800/60 text-rose-800 dark:text-rose-300 font-medium'
+                    }`}
+                  >
+                    {backupStatus.type === 'success' ? (
+                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                    )}
+                    <span className="flex-1 leading-snug">{backupStatus.message}</span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleExportFirestoreBackup}
+                  disabled={isExportingBackup}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer shadow-xs"
+                >
+                  {isExportingBackup ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Lendo Firestore...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4" />
+                      <span>Exportar backup</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
               {/* Import Area */}
-              <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
-                <h4 className="text-xs font-black text-slate-800 uppercase">
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2">
+                <h4 className="text-xs font-black text-slate-800 dark:text-slate-100 uppercase">
                   Importar Produtos em Lote
                 </h4>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Cole linhas no formato: <br />
-                  <code className="text-blue-700 bg-blue-50 px-1 py-0.5 rounded font-mono">
+                  <code className="text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/70 px-1 py-0.5 rounded font-mono">
                     Nome do Produto, Marca, Quantidade, Unidade, Prioridade(fixo/novo/cotacao/urgente)
                   </code>
                 </p>
@@ -1828,7 +1926,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   value={csvText}
                   onChange={(e) => setCsvText(e.target.value)}
                   placeholder="Tubo 50mm, Tigre, 20, BARRA, fixo&#10;Luva Soldável 50mm, Tigre, 40, UN, urgente"
-                  className="w-full p-2.5 bg-white rounded-xl border border-slate-300 text-xs font-mono outline-hidden"
+                  className="w-full p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden"
                 />
                 <button
                   onClick={handleImportCSV}
@@ -1840,17 +1938,17 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               </div>
 
               {/* Clear Cache & Products Option */}
-              <div className="p-4 bg-amber-50/70 rounded-2xl border border-amber-200 space-y-2">
+              <div className="p-4 bg-amber-50/70 dark:bg-amber-950/40 rounded-2xl border border-amber-200 dark:border-amber-800/60 space-y-2">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-black text-amber-900 uppercase flex items-center gap-1.5">
-                    <Trash2 className="w-3.5 h-3.5 text-amber-600" />
+                  <h4 className="text-xs font-black text-amber-900 dark:text-amber-200 uppercase flex items-center gap-1.5">
+                    <Trash2 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                     Limpeza de Cache & Zerar Produtos
                   </h4>
-                  <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full">
+                  <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-100 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200 rounded-full">
                     {products.length} produtos
                   </span>
                 </div>
-                <p className="text-[11px] text-amber-800/90 leading-relaxed">
+                <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
                   Esvazie todos os produtos e cotações para iniciar um novo lançamento limpo, mantendo seus fornecedores, listas e usuários intactos.
                 </p>
                 {onOpenClearCache && (
@@ -1876,19 +1974,19 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               {/* Search & New Item Button */}
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={catalogSearch}
                     onChange={(e) => setCatalogSearch(e.target.value)}
                     placeholder="Buscar na base de produtos..."
-                    className={`w-full pl-9 ${catalogSearch ? 'pr-16' : 'pr-10'} py-2 bg-slate-100 focus:bg-white rounded-2xl text-xs font-semibold border border-transparent focus:border-blue-400 outline-hidden transition-all placeholder:text-slate-400`}
+                    className={`w-full pl-9 ${catalogSearch ? 'pr-16' : 'pr-10'} py-2 bg-slate-100 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-2xl text-xs font-semibold text-slate-900 dark:text-slate-100 border border-transparent focus:border-blue-400 dark:focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500`}
                   />
                   <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
                     <button
                       type="button"
                       onClick={() => setIsSearchBarcodeScannerOpen(true)}
-                      className="text-slate-400 hover:text-blue-600 p-1 rounded-lg transition-colors cursor-pointer"
+                      className="text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 p-1 rounded-lg transition-colors cursor-pointer"
                       title="Buscar por Código de Barras com a Câmera"
                     >
                       <ScanBarcode className="w-4 h-4" />
@@ -1901,7 +1999,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           setCatalogSearch('');
                           input?.focus();
                         }}
-                        className="text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 p-1 rounded-full transition-colors cursor-pointer"
+                        className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 p-1 rounded-full transition-colors cursor-pointer"
                         title="Limpar busca"
                         aria-label="Limpar busca"
                       >
@@ -1923,19 +2021,17 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
               {/* Toast message de inclusão de produto em lista */}
               {catalogToastMessage && (
-                <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in duration-150 shadow-2xs">
-                  <Check className="w-4 h-4 text-emerald-600 stroke-[3] shrink-0" />
+                <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in duration-150 shadow-2xs">
+                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 stroke-[3] shrink-0" />
                   <span className="truncate">{catalogToastMessage}</span>
                 </div>
               )}
 
-
-
               {/* Header subtitle */}
-              <div className="flex items-center justify-between text-xs text-slate-500 font-medium px-1">
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-medium px-1">
                 <span>
                   Base permanente ({catalog.length} itens) • Lista ativa:{' '}
-                  <strong className="text-slate-700">{activeList?.fabrica || activeList?.nome || 'Principal'}</strong>
+                  <strong className="text-slate-700 dark:text-slate-200">{activeList?.fabrica || activeList?.nome || 'Principal'}</strong>
                 </span>
               </div>
 
@@ -1991,15 +2087,15 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     return (
                       <div
                         key={item.id}
-                        className={`relative bg-white rounded-xl border transition-all py-2.5 px-3 sm:px-3.5 flex flex-col gap-2 shadow-2xs hover:shadow-xs ${
+                        className={`relative bg-white dark:bg-slate-900 rounded-xl border transition-all py-2.5 px-3 sm:px-3.5 flex flex-col gap-2 shadow-2xs hover:shadow-xs ${
                           isAdded
-                            ? 'border-emerald-300 bg-emerald-50/20'
-                            : 'border-slate-200/90 hover:border-blue-300'
+                            ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/20 dark:bg-emerald-950/30'
+                            : 'border-slate-200/90 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700'
                         }`}
                       >
                         {/* Numeração sequencial discreta no canto superior esquerdo */}
                         <span
-                          className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200/90 ring-2 ring-white text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
+                          className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200/90 dark:border-slate-700 ring-2 ring-white dark:ring-slate-900 text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
                           aria-hidden="true"
                         >
                           {idx + 1}
@@ -2008,7 +2104,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         {/* 1. Nome do produto iniciando no início e indo até o final do card */}
                         <h3
                           onClick={() => handleOpenEditCatalog(item)}
-                          className="w-full font-extrabold text-[13px] sm:text-sm leading-snug tracking-tight hover:text-blue-700 transition-colors text-slate-900 cursor-pointer break-words"
+                          className="w-full font-extrabold text-[13px] sm:text-sm leading-snug tracking-tight hover:text-blue-700 dark:hover:text-blue-400 transition-colors text-slate-900 dark:text-slate-100 cursor-pointer break-words"
                           title="Clique para editar este item na base permanente"
                         >
                           {item.nome}
@@ -2024,10 +2120,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                   setZoomedCatalogProduct(item);
                                 }
                               }}
-                              className={`w-10 h-10 sm:w-11 sm:h-11 rounded-lg border-2 border-dashed border-slate-300 flex flex-col items-center justify-center shrink-0 overflow-hidden relative group transition-colors ${
+                              className={`w-10 h-10 sm:w-11 sm:h-11 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center justify-center shrink-0 overflow-hidden relative group transition-colors ${
                                 item.fotoUrl
-                                  ? 'cursor-zoom-in hover:border-blue-400 bg-slate-50'
-                                  : 'bg-slate-50/50'
+                                  ? 'cursor-zoom-in hover:border-blue-400 bg-slate-50 dark:bg-slate-800'
+                                  : 'bg-slate-50/50 dark:bg-slate-800/60'
                               }`}
                               title={
                                 item.fotoUrl
@@ -2048,8 +2144,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                 </>
                               ) : (
                                 <>
-                                  <Camera className="w-4 h-4 text-slate-400 stroke-[1.8]" />
-                                  <span className="text-[9px] font-semibold text-slate-400 leading-none mt-0.5">
+                                  <Camera className="w-4 h-4 text-slate-400 dark:text-slate-500 stroke-[1.8]" />
+                                  <span className="text-[9px] font-semibold text-slate-400 dark:text-slate-500 leading-none mt-0.5">
                                     Foto
                                   </span>
                                 </>
@@ -2065,14 +2161,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                               {inListNames.length > 0 && (
                                 <div className="flex items-center gap-1 flex-wrap">
                                   <span
-                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10.5px] font-bold bg-blue-50/90 text-blue-700 border border-blue-200/80 leading-none shadow-2xs max-w-full"
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10.5px] font-bold bg-blue-50/90 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/60 leading-none shadow-2xs max-w-full"
                                     title={`Presente na lista: ${inListNames.join(', ')}`}
                                   >
-                                    <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
-                                    <span className="text-slate-500 font-semibold text-[10px]">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0" />
+                                    <span className="text-slate-500 dark:text-slate-400 font-semibold text-[10px]">
                                       {inListNames.length > 1 ? 'Listas:' : 'Lista:'}
                                     </span>
-                                    <span className="font-extrabold text-blue-900 truncate">
+                                    <span className="font-extrabold text-blue-900 dark:text-blue-200 truncate">
                                       {inListNames.join(', ')}
                                     </span>
                                   </span>
@@ -2082,10 +2178,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                               {item.codigoBarras && item.codigoBarras.trim() && (
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span
-                                    className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 hover:bg-slate-200/80 px-1.5 py-0.5 rounded-md border border-slate-200/80 leading-none transition-colors"
+                                    className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 px-1.5 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700 leading-none transition-colors"
                                     title={`Código de Barras: ${item.codigoBarras}`}
                                   >
-                                    <ScanBarcode className="w-3 h-3 text-slate-400 shrink-0" />
+                                    <ScanBarcode className="w-3 h-3 text-slate-400 dark:text-slate-500 shrink-0" />
                                     <span>{item.codigoBarras}</span>
                                   </span>
                                 </div>
@@ -2115,7 +2211,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                     ? 'bg-emerald-600 text-white shadow-emerald-500/20'
                                     : addToListDropdownItemId === item.id
                                     ? 'bg-blue-600 text-white ring-2 ring-blue-300 shadow-md'
-                                    : 'bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white border border-blue-200/80 hover:border-blue-600'
+                                    : 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 hover:bg-blue-600 dark:hover:bg-blue-600 hover:text-white border border-blue-200/80 dark:border-blue-800/60 hover:border-blue-600'
                                 }`}
                                 title={
                                   isAdded
@@ -2134,27 +2230,27 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                               {addToListDropdownItemId === item.id && (
                                 <div
                                   onClick={(e) => e.stopPropagation()}
-                                  className={`absolute right-0 z-50 w-56 sm:w-64 bg-white rounded-2xl shadow-2xl border border-slate-200 py-1.5 animate-in fade-in zoom-in-95 duration-150 ${
+                                  className={`absolute right-0 z-50 w-56 sm:w-64 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 py-1.5 animate-in fade-in zoom-in-95 duration-150 ${
                                     addToListUpwards
                                       ? 'bottom-full mb-1.5 origin-bottom-right'
                                       : 'top-full mt-1.5 origin-top-right'
                                   }`}
                                 >
-                                  <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 rounded-t-2xl">
+                                  <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-800/80 rounded-t-2xl">
                                     <div className="flex items-center gap-1.5">
-                                      <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600" />
-                                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700">
+                                      <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
                                         Incluir na Lista:
                                       </span>
                                     </div>
-                                    <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-md border border-blue-200/60">
+                                    <span className="text-[10px] font-bold text-blue-600 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/70 px-1.5 py-0.5 rounded-md border border-blue-200/60 dark:border-blue-800/60">
                                       {availableLists.length} {availableLists.length === 1 ? 'lista' : 'listas'}
                                     </span>
                                   </div>
 
                                   <div className="p-1 max-h-52 overflow-y-auto space-y-0.5">
                                     {availableLists.length === 0 ? (
-                                      <div className="p-3 text-center text-xs text-slate-400">
+                                      <div className="p-3 text-center text-xs text-slate-400 dark:text-slate-500">
                                         Nenhuma lista cadastrada no momento
                                       </div>
                                     ) : (
@@ -2169,19 +2265,19 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                               handleAddToList(item, l);
                                               setAddToListDropdownItemId(null);
                                             }}
-                                            className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer group hover:bg-blue-50/80 text-slate-700 hover:text-blue-900 border border-transparent hover:border-blue-100"
+                                            className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer group hover:bg-blue-50/80 dark:hover:bg-blue-950/60 text-slate-700 dark:text-slate-200 hover:text-blue-900 dark:hover:text-blue-200 border border-transparent hover:border-blue-100 dark:hover:border-blue-800/60"
                                           >
                                             <div className="flex items-center gap-2 min-w-0">
-                                              <div className="w-2 h-2 rounded-full bg-slate-300 group-hover:bg-blue-500 shrink-0" />
+                                              <div className="w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 group-hover:bg-blue-500 shrink-0" />
                                               <span className="truncate">{listTitle}</span>
                                             </div>
                                             <div className="flex items-center gap-1.5 shrink-0">
                                               {isProductInThisList && (
-                                                <span className="text-[9.5px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                                                <span className="text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800/60 px-1.5 py-0.5 rounded-md">
                                                   Na lista
                                                 </span>
                                               )}
-                                              <Plus className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 shrink-0" />
+                                              <Plus className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 group-hover:text-blue-600 dark:group-hover:text-blue-400 shrink-0" />
                                             </div>
                                           </button>
                                         );
@@ -2206,7 +2302,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                   setActiveCatalogMenuId(item.id);
                                 }
                               }}
-                              className="w-8 h-8 rounded-xl hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                              className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
                               title="Opções do item"
                             >
                               <MoreVertical className="w-4 h-4" />
@@ -2215,7 +2311,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             {/* Dropdown Options */}
                             {activeCatalogMenuId === item.id && (
                               <div
-                                className={`absolute right-0 z-50 w-48 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 animate-in fade-in zoom-in-95 duration-150 max-h-[min(260px,75vh)] overflow-y-auto ${
+                                className={`absolute right-0 z-50 w-48 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 animate-in fade-in zoom-in-95 duration-150 max-h-[min(260px,75vh)] overflow-y-auto ${
                                   catalogMenuUpwards
                                     ? 'bottom-full mb-1 origin-bottom-right'
                                     : 'top-full mt-1 origin-top-right'
@@ -2227,9 +2323,9 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                     setActiveCatalogMenuId(null);
                                     handleQuickAdd(item);
                                   }}
-                                  className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 flex items-center gap-2 transition-colors cursor-pointer"
+                                  className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:text-blue-700 dark:hover:text-blue-300 flex items-center gap-2 transition-colors cursor-pointer"
                                 >
-                                  <Plus className="w-3.5 h-3.5 text-blue-600" />
+                                  <Plus className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                                   <span>Adicionar à {activeList?.fabrica || 'Lista'}</span>
                                 </button>
 
@@ -2239,24 +2335,24 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                     setActiveCatalogMenuId(null);
                                     handleOpenEditCatalog(item);
                                   }}
-                                  className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors cursor-pointer"
+                                  className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 transition-colors cursor-pointer"
                                 >
-                                  <Edit3 className="w-3.5 h-3.5 text-slate-500" />
+                                  <Edit3 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                                   <span>Editar Item na Base</span>
                                 </button>
 
                                 {onDeleteCatalogItem && (
                                   <>
-                                    <div className="border-t border-slate-100 my-1"></div>
+                                    <div className="border-t border-slate-100 dark:border-slate-800 my-1"></div>
                                     <button
                                       type="button"
                                       onClick={() => {
                                         setActiveCatalogMenuId(null);
                                         onDeleteCatalogItem(item.id);
                                       }}
-                                      className="w-full px-3 py-1.5 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer"
+                                      className="w-full px-3 py-1.5 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center gap-2 transition-colors cursor-pointer"
                                     >
-                                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                                      <Trash2 className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
                                       <span>Excluir da Base</span>
                                     </button>
                                   </>
@@ -2274,10 +2370,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-100 bg-slate-50/70 flex justify-end">
+        <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex justify-end">
           <button
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-slate-800 text-white font-bold text-xs hover:bg-slate-900 transition-colors cursor-pointer"
+            className="px-5 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-white font-bold text-xs hover:bg-slate-900 dark:hover:bg-slate-600 transition-colors cursor-pointer"
           >
             Fechar
           </button>
@@ -2295,20 +2391,20 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           }}
         >
           <div
-            className="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150"
+            className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-white shrink-0">
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-900 shrink-0">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center shrink-0 shadow-2xs">
-                  {editingCatalogItem ? <Edit3 className="w-5 h-5 text-blue-600" /> : <Plus className="w-5 h-5 text-blue-600" />}
+                <div className="w-10 h-10 rounded-2xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 shadow-2xs">
+                  {editingCatalogItem ? <Edit3 className="w-5 h-5 text-blue-600 dark:text-blue-400" /> : <Plus className="w-5 h-5 text-blue-600 dark:text-blue-400" />}
                 </div>
                 <div>
-                  <h3 className="text-sm font-extrabold text-slate-800">
+                  <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100">
                     {editingCatalogItem ? 'Editar Item da Base' : 'Cadastrar Item na Base'}
                   </h3>
-                  <p className="text-[11px] text-slate-500 font-medium line-clamp-1">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium line-clamp-1">
                     {editingCatalogItem ? editingCatalogItem.nome : 'Adicione um novo produto à base permanente'}
                   </p>
                 </div>
@@ -2316,7 +2412,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowCatalogForm(false)}
-                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 hover:text-slate-800 dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                 title="Fechar"
               >
                 <X className="w-4 h-4" />
@@ -2328,7 +2424,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               <div className="p-5 space-y-4 overflow-y-auto flex-1">
                 {/* Prioridade Padrão */}
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-2">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-2">
                     Prioridade Padrão
                   </label>
                   <div className="flex items-center gap-2">
@@ -2338,8 +2434,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       onClick={() => setCatalogPrioridade('fixo')}
                       className={`flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
                         catalogPrioridade === 'fixo'
-                          ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-300'
-                          : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                          ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-300 dark:ring-blue-500/40'
+                          : 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800/60 hover:bg-blue-100 dark:hover:bg-blue-900/60'
                       }`}
                     >
                       Fixo (F) <span className="font-semibold text-[11px] opacity-90">({catalogPriorityCounts.fixo})</span>
@@ -2351,8 +2447,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       onClick={() => setCatalogPrioridade('novo')}
                       className={`flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
                         catalogPrioridade === 'novo'
-                          ? 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-300'
-                          : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                          ? 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-300 dark:ring-emerald-500/40'
+                          : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
                       }`}
                     >
                       Novo (N) <span className="font-semibold text-[11px] opacity-90">({catalogPriorityCounts.novo})</span>
@@ -2364,8 +2460,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       onClick={() => setCatalogPrioridade('cotacao')}
                       className={`flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
                         catalogPrioridade === 'cotacao'
-                          ? 'bg-amber-600 text-white border-amber-600 ring-2 ring-amber-300'
-                          : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
+                          ? 'bg-amber-600 text-white border-amber-600 ring-2 ring-amber-300 dark:ring-amber-500/40'
+                          : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60 hover:bg-amber-100 dark:hover:bg-amber-900/60'
                       }`}
                     >
                       Cotação (C) <span className="font-semibold text-[11px] opacity-90">({catalogPriorityCounts.cotacao})</span>
@@ -2377,8 +2473,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       onClick={() => setCatalogPrioridade('urgente')}
                       className={`flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
                         catalogPrioridade === 'urgente'
-                          ? 'bg-rose-600 text-white border-rose-600 ring-2 ring-rose-300 animate-pulse'
-                          : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                          ? 'bg-rose-600 text-white border-rose-600 ring-2 ring-rose-300 dark:ring-rose-500/40 animate-pulse'
+                          : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/60 hover:bg-rose-100 dark:hover:bg-rose-900/60'
                       }`}
                     >
                       Urgente (U) <span className="font-semibold text-[11px] opacity-90">({catalogPriorityCounts.urgente})</span>
@@ -2388,7 +2484,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                 {/* Nome do Produto */}
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Nome do Produto <span className="text-rose-500">*</span>
                   </label>
                   <input
@@ -2398,14 +2494,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     placeholder="Ex: Tubo Soldável 25mm 3m"
                     value={catalogNome}
                     onChange={(e) => setCatalogNome(capitalizeWords(e.target.value))}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white rounded-xl border border-slate-300 focus:border-blue-500 text-xs font-semibold outline-hidden transition-all"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-500 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
                   />
                 </div>
 
                 {/* Código de Barras e Quantidade / Unidade */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                       Código de Barras (Opcional)
                     </label>
                     <div className="relative flex items-center">
@@ -2414,12 +2510,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         placeholder="Ex: 7891000100103"
                         value={catalogCodigoBarras}
                         onChange={(e) => setCatalogCodigoBarras(e.target.value)}
-                        className="w-full pl-3.5 pr-10 py-2.5 bg-slate-50 focus:bg-white rounded-xl border border-slate-300 focus:border-blue-500 text-xs font-semibold outline-hidden transition-all"
+                        className="w-full pl-3.5 pr-10 py-2.5 bg-slate-50 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-500 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
                       />
                       <button
                         type="button"
                         onClick={() => setIsCatalogBarcodeScannerOpen(true)}
-                        className="absolute right-2 text-slate-400 hover:text-blue-600 transition-colors cursor-pointer p-1.5 rounded-lg hover:bg-slate-100"
+                        className="absolute right-2 text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700"
                         title="Ler Código de Barras com a Câmera"
                       >
                         <ScanBarcode className="w-4 h-4" />
@@ -2428,7 +2524,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                       Quantidade / Unidade Padrão
                     </label>
                     <input
@@ -2436,14 +2532,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       placeholder="Ex: UN, CX, 1, 10..."
                       value={catalogUnidade}
                       onChange={(e) => setCatalogUnidade(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white rounded-xl border border-slate-300 focus:border-blue-500 text-xs font-semibold outline-hidden transition-all"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-500 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
                     />
                   </div>
                 </div>
 
                 {/* Marca / Fábrica Padrão */}
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Marca / Fábrica Padrão (Opcional)
                   </label>
                   <input
@@ -2451,19 +2547,19 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     placeholder="Ex: Tigre, Amanco, Geral..."
                     value={catalogMarca}
                     onChange={(e) => setCatalogMarca(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white rounded-xl border border-slate-300 focus:border-blue-500 text-xs font-semibold outline-hidden transition-all"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-500 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
                   />
                 </div>
 
                 {/* Foto do produto na base */}
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1.5">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1.5">
                     Foto do Produto (Opcional)
                   </label>
-                  <div className="flex items-center justify-between p-3 bg-slate-50 rounded-2xl border border-slate-200">
+                  <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700">
                     <div className="flex items-center gap-3">
                       {catalogFotoUrl ? (
-                        <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-slate-200 shadow-2xs group">
+                        <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-2xs group">
                           <img
                             src={catalogFotoUrl}
                             alt="Foto do produto"
@@ -2491,16 +2587,16 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           )}
                         </div>
                       ) : (
-                        <div className="w-12 h-12 rounded-xl bg-slate-100 border border-dashed border-slate-300 flex items-center justify-center text-slate-400">
+                        <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 border border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center text-slate-400 dark:text-slate-500">
                           {isProcessingCatalogPhoto ? (
-                            <Loader2 className="w-5 h-5 text-blue-600 animate-spin" />
+                            <Loader2 className="w-5 h-5 text-blue-600 dark:text-blue-400 animate-spin" />
                           ) : (
                             <ImageIcon className="w-5 h-5 opacity-60" />
                           )}
                         </div>
                       )}
                       <div>
-                        <span className="text-xs font-bold text-slate-700 block">
+                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
                           {isUploadingCatalogPhoto
                             ? 'Enviando foto ao Storage...'
                             : isProcessingCatalogPhoto
@@ -2509,7 +2605,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             ? 'Foto anexada'
                             : 'Nenhuma foto anexada'}
                         </span>
-                        <span className="text-[11px] text-slate-400">
+                        <span className="text-[11px] text-slate-400 dark:text-slate-500">
                           {catalogFotoUrl ? 'Clique no X para remover ou tire outra' : 'Tire com a câmera ou escolha da galeria'}
                         </span>
                       </div>
@@ -2525,7 +2621,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         <Camera className="w-3.5 h-3.5" />
                         <span className="hidden sm:inline">Câmera</span>
                       </button>
-                      <label className={`px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 flex items-center gap-1.5 text-xs font-bold transition-colors shadow-2xs ${(isUploadingCatalogPhoto || isProcessingCatalogPhoto) ? 'opacity-50 pointer-events-none' : 'cursor-pointer'}`}>
+                      <label className={`px-3 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 text-xs font-bold transition-colors shadow-2xs ${(isUploadingCatalogPhoto || isProcessingCatalogPhoto) ? 'opacity-50 pointer-events-none' : 'cursor-pointer'}`}>
                         <ImageIcon className="w-3.5 h-3.5" />
                         <span className="hidden sm:inline">Galeria</span>
                         <input
@@ -2558,8 +2654,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     </div>
                   </div>
                   {catalogPhotoError && (
-                    <div className="mt-2 p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-xs text-rose-800">
-                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <div className="mt-2 p-2.5 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/60 rounded-xl flex items-start gap-2 text-xs text-rose-800 dark:text-rose-300">
+                      <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                       <span className="flex-1 leading-snug font-medium">{catalogPhotoError}</span>
                     </div>
                   )}
@@ -2567,12 +2663,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               </div>
 
               {/* Modal Footer */}
-              <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2.5 shrink-0">
+              <div className="p-4 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
                   disabled={isUploadingCatalogPhoto}
                   onClick={() => setShowCatalogForm(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-50 text-slate-600 text-xs font-bold transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 text-slate-600 dark:text-slate-300 text-xs font-bold transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>

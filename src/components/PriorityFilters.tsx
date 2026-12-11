@@ -94,7 +94,7 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
         )}
 
         <div className="relative flex-1 min-w-0 flex items-center">
-          <div className="absolute left-2.5 text-slate-400 pointer-events-none">
+          <div className="absolute left-2.5 text-slate-400 dark:text-slate-500 pointer-events-none">
             <Search className="w-4 h-4" />
           </div>
           <input
@@ -109,7 +109,7 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                 : searchTerm || onScanBarcode
                 ? 'pr-8'
                 : 'pr-3'
-            } py-2 bg-slate-100 hover:bg-slate-100/90 focus:bg-white text-xs sm:text-sm text-slate-800 placeholder-slate-400 rounded-2xl border border-slate-200/80 focus:border-blue-400 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden font-medium truncate`}
+            } py-2 bg-slate-100 hover:bg-slate-100/90 focus:bg-white dark:bg-slate-800 dark:hover:bg-slate-800/90 dark:focus:bg-slate-900 text-xs sm:text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 rounded-2xl border border-slate-200/80 dark:border-slate-700 focus:border-blue-400 dark:focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900/40 transition-all outline-hidden font-medium truncate`}
           />
           {(searchTerm || onScanBarcode) && (
             <div className="absolute right-2 flex items-center gap-0.5">
@@ -117,7 +117,7 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                 <button
                   type="button"
                   onClick={onScanBarcode}
-                  className="text-blue-600 hover:text-blue-800 p-1 rounded-md transition-colors cursor-pointer"
+                  className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 p-1 rounded-md transition-colors cursor-pointer"
                   title="Leitor de Código de Barras / QR"
                 >
                   <ScanBarcode className="w-4 h-4" />
@@ -130,7 +130,7 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                     onSearchChange('');
                     searchInputRef.current?.focus();
                   }}
-                  className="text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 p-1 rounded-full transition-colors cursor-pointer"
+                  className="text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 dark:hover:text-slate-200 dark:hover:bg-slate-700 p-1 rounded-full transition-colors cursor-pointer"
                   title="Limpar pesquisa"
                   aria-label="Limpar pesquisa"
                 >
@@ -149,8 +149,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
           onClick={() => onSelectPriority('total')}
           className={`flex-1 min-w-[50px] sm:min-w-[56px] py-1.5 px-1 sm:px-2 rounded-full text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
             selectedPriority === 'total'
-              ? 'bg-slate-900 text-white border-slate-900 ring-2 ring-slate-400/40'
-              : 'bg-slate-800 text-slate-100 border-slate-700 hover:bg-slate-900'
+              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100 ring-2 ring-slate-400/40'
+              : 'bg-slate-800 text-slate-100 border-slate-700 hover:bg-slate-900 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700 dark:hover:bg-slate-700'
           }`}
         >
           T <span className="font-semibold text-[11px] opacity-90">({priorityCounts.total})</span>
@@ -161,8 +161,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
           onClick={() => onSelectPriority('fixo')}
           className={`flex-1 min-w-[58px] py-1.5 px-2 rounded-full text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
             selectedPriority === 'fixo'
-              ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-300'
-              : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+              ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-300 dark:ring-blue-700'
+              : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800/70 dark:hover:bg-blue-900/50'
           }`}
         >
           F <span className="font-semibold text-[11px] opacity-90">({priorityCounts.fixo})</span>
@@ -173,8 +173,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
           onClick={() => onSelectPriority('novo')}
           className={`flex-1 min-w-[58px] py-1.5 px-2 rounded-full text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
             selectedPriority === 'novo'
-              ? 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-300'
-              : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+              ? 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-300 dark:ring-emerald-700'
+              : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70 dark:hover:bg-emerald-900/50'
           }`}
         >
           N <span className="font-semibold text-[11px] opacity-90">({priorityCounts.novo})</span>
@@ -185,8 +185,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
           onClick={() => onSelectPriority('cotacao')}
           className={`flex-1 min-w-[58px] py-1.5 px-2 rounded-full text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
             selectedPriority === 'cotacao'
-              ? 'bg-amber-600 text-white border-amber-600 ring-2 ring-amber-300'
-              : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
+              ? 'bg-amber-600 text-white border-amber-600 ring-2 ring-amber-300 dark:ring-amber-700'
+              : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70 dark:hover:bg-amber-900/50'
           }`}
         >
           C <span className="font-semibold text-[11px] opacity-90">({priorityCounts.cotacao})</span>
@@ -197,8 +197,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
           onClick={() => onSelectPriority('urgente')}
           className={`flex-1 min-w-[58px] py-1.5 px-2 rounded-full text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
             selectedPriority === 'urgente'
-              ? 'bg-rose-600 text-white border-rose-600 ring-2 ring-rose-300 animate-pulse'
-              : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+              ? 'bg-rose-600 text-white border-rose-600 ring-2 ring-rose-300 dark:ring-rose-700 animate-pulse'
+              : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70 dark:hover:bg-rose-900/50'
           }`}
         >
           U <span className="font-semibold text-[11px] opacity-90">({priorityCounts.urgente})</span>
@@ -219,8 +219,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                 isAllSelected || selectAllActive
                   ? 'bg-emerald-600 border-emerald-600 text-white'
                   : isPartial
-                  ? 'bg-blue-50 border-blue-400 text-blue-600'
-                  : 'border-slate-200 bg-white text-slate-500 hover:text-emerald-600 hover:border-emerald-300'
+                  ? 'bg-blue-50 border-blue-400 text-blue-600 dark:bg-blue-950/60 dark:border-blue-600 dark:text-blue-400'
+                  : 'border-slate-200 bg-white text-slate-500 hover:text-emerald-600 hover:border-emerald-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-emerald-400 dark:hover:border-emerald-700'
               }`}
               title={
                 isAllSelected
@@ -231,9 +231,9 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
               {isAllSelected || selectAllActive ? (
                 <CheckSquare className="w-4 h-4 text-white" />
               ) : isPartial ? (
-                <MinusSquare className="w-4 h-4 text-blue-600" />
+                <MinusSquare className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               ) : (
-                <Square className="w-4 h-4 text-slate-400" />
+                <Square className="w-4 h-4 text-slate-400 dark:text-slate-500" />
               )}
             </button>
           );
@@ -246,8 +246,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
             onClick={() => setIsUserDropdownOpen(!isUserDropdownOpen)}
             className={`h-9 px-2.5 sm:px-3 rounded-xl border flex items-center gap-2 transition-all cursor-pointer shadow-2xs select-none ${
               selectedUserId !== 'todos'
-                ? 'bg-blue-50 border-blue-300 text-blue-900 hover:bg-blue-100/80'
-                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
+                ? 'bg-blue-50 border-blue-300 text-blue-900 hover:bg-blue-100/80 dark:bg-blue-950/60 dark:border-blue-700 dark:text-blue-200 dark:hover:bg-blue-900/60'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700/80 dark:hover:border-slate-600'
             }`}
             title="Filtrar por Usuário (Dropdown)"
           >
@@ -262,7 +262,7 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                 >
                   {selectedUser.avatar || selectedUser.nome.charAt(0).toUpperCase()}
                 </span>
-                <span className="text-xs font-bold text-slate-800 truncate max-w-[110px] sm:max-w-[180px]">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate max-w-[110px] sm:max-w-[180px]">
                   {selectedUser.nome}
                 </span>
                 <span
@@ -271,7 +271,7 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                     e.stopPropagation();
                     onSelectUser('todos');
                   }}
-                  className="p-0.5 hover:bg-blue-200/80 rounded-full text-blue-600 transition-colors ml-0.5"
+                  className="p-0.5 hover:bg-blue-200/80 dark:hover:bg-blue-800/80 rounded-full text-blue-600 dark:text-blue-300 transition-colors ml-0.5"
                   title="Limpar filtro de usuário"
                 >
                   <X className="w-3 h-3" />
@@ -279,24 +279,24 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
               </div>
             ) : (
               <div className="flex items-center gap-1.5 min-w-0">
-                <Users className="w-4 h-4 text-blue-600 shrink-0" />
-                <span className="text-xs font-bold text-slate-700 truncate">
+                <Users className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200 truncate">
                   Usuários: Todos
                 </span>
               </div>
             )}
             <ChevronDown
-              className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ${
-                isUserDropdownOpen ? 'rotate-180 text-blue-600' : ''
+              className={`w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0 transition-transform duration-200 ${
+                isUserDropdownOpen ? 'rotate-180 text-blue-600 dark:text-blue-400' : ''
               }`}
             />
           </button>
 
           {/* Floating Dropdown Menu */}
           {isUserDropdownOpen && (
-            <div className="absolute left-0 mt-1.5 w-64 sm:w-72 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
-              <div className="px-3 py-1.5 border-b border-slate-100 flex items-center justify-between">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+            <div className="absolute left-0 mt-1.5 w-64 sm:w-72 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+              <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500">
                   Filtrar por Usuário
                 </span>
                 {selectedUserId !== 'todos' && (
@@ -307,7 +307,7 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                       onSelectUser('todos');
                       setIsUserDropdownOpen(false);
                     }}
-                    className="text-[11px] font-bold text-blue-600 hover:text-blue-800 cursor-pointer"
+                    className="text-[11px] font-bold text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 cursor-pointer"
                   >
                     Ver Todos
                   </button>
@@ -324,24 +324,24 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                   }}
                   className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
                     selectedUserId === 'todos'
-                      ? 'bg-blue-50 text-blue-900 font-bold'
-                      : 'hover:bg-slate-50 text-slate-700'
+                      ? 'bg-blue-50 text-blue-900 dark:bg-blue-950/70 dark:text-blue-200 font-bold'
+                      : 'hover:bg-slate-50 text-slate-700 dark:hover:bg-slate-800 dark:text-slate-200'
                   }`}
                 >
-                  <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-xs shrink-0">
+                  <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300 flex items-center justify-center font-bold text-xs shrink-0">
                     <Users className="w-4 h-4" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-bold leading-tight">Todos os Usuários</div>
-                    <div className="text-[10px] text-slate-400 leading-tight">Exibir produtos criados por todos</div>
+                    <div className="text-[10px] text-slate-400 dark:text-slate-500 leading-tight">Exibir produtos criados por todos</div>
                   </div>
                   {selectedUserId === 'todos' && (
-                    <Check className="w-4 h-4 text-blue-600 shrink-0" />
+                    <Check className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                   )}
                 </button>
 
                 {/* Separador */}
-                <div className="my-1 border-t border-slate-100" />
+                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
 
                 {/* Lista de Usuários */}
                 {users.map((user) => {
@@ -359,8 +359,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                       }}
                       className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
                         isSelected
-                          ? 'bg-blue-50/70 text-slate-900 font-bold'
-                          : 'hover:bg-slate-50 text-slate-700'
+                          ? 'bg-blue-50/70 text-slate-900 dark:bg-blue-950/60 dark:text-slate-100 font-bold'
+                          : 'hover:bg-slate-50 text-slate-700 dark:hover:bg-slate-800 dark:text-slate-200'
                       }`}
                     >
                       <div
@@ -373,28 +373,28 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                       >
                         {user.avatar || user.nome.charAt(0).toUpperCase()}
                         {isCurrent && (
-                          <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 border border-white" />
+                          <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 border border-white dark:border-slate-900" />
                         )}
                       </div>
 
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold truncate text-slate-800">
+                          <span className="text-xs font-bold truncate text-slate-800 dark:text-slate-100">
                             {user.nome}
                           </span>
                           {isCurrent && (
-                            <span className="text-[9px] font-black uppercase px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-700">
+                            <span className="text-[9px] font-black uppercase px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/80 dark:text-emerald-300">
                               Você
                             </span>
                           )}
                         </div>
-                        <div className="text-[10px] text-slate-400 truncate">
+                        <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
                           {user.cargo || user.role}
                         </div>
                       </div>
 
                       {isSelected && (
-                        <Check className="w-4 h-4 text-blue-600 shrink-0" />
+                        <Check className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                       )}
                     </button>
                   );

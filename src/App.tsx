@@ -277,6 +277,28 @@ export default function App() {
   const [isClearCacheOpen, setIsClearCacheOpen] = useState(false);
   const [purchaseToastMessage, setPurchaseToastMessage] = useState<string | null>(null);
   const [userSwitchToast, setUserSwitchToast] = useState<string | null>(null);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof window === 'undefined') return 'light';
+    try {
+      const saved = window.localStorage.getItem('app_compras_theme');
+      return saved === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+    try {
+      window.localStorage.setItem('app_compras_theme', theme);
+    } catch {}
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
 
   const handleOpenEditUser = (user: UserProfile) => {
     setAdminInitialTab('usuarios');
@@ -2695,17 +2717,19 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen h-[100dvh] w-full bg-[#f4f7fb] text-slate-800 font-sans antialiased select-none flex flex-col items-center justify-start overflow-hidden">
+    <div className="h-screen h-[100dvh] w-full bg-[#f4f7fb] dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans antialiased select-none flex flex-col items-center justify-start overflow-hidden transition-colors">
       {/* Container simulating high quality mobile & responsive desktop shell */}
-      <div className="w-full max-w-xl mx-auto h-full max-h-screen bg-white sm:shadow-xl sm:border-x sm:border-slate-200/80 relative flex flex-col overflow-hidden">
+      <div className="w-full max-w-xl mx-auto h-full max-h-screen bg-white dark:bg-slate-900 sm:shadow-xl sm:border-x sm:border-slate-200/80 dark:sm:border-slate-800 relative flex flex-col overflow-hidden transition-colors">
         {/* VIEW 1: TAB LISTA */}
         {currentTab === 'lista' && (
           <div className="flex-1 flex flex-col min-h-0 w-full overflow-hidden relative">
             {/* Top Fixed Area (Header + Search + Priority Badges + User Filter) - NUNCA ROLA */}
-            <div className="shrink-0 z-20 bg-white pb-1.5 shadow-2xs border-b border-slate-200/80 w-full min-w-0">
+            <div className="shrink-0 z-20 bg-white dark:bg-slate-900 pb-1.5 shadow-2xs border-b border-slate-200/80 dark:border-slate-800 w-full min-w-0 transition-colors">
               {/* Header */}
               <Header
                 currentUser={currentUser}
+                theme={theme}
+                onToggleTheme={handleToggleTheme}
                 onOpenAdmin={() => setIsAdminOpen(true)}
                 onSwitchUser={() => setIsUserSwitchOpen(true)}
                 onOpenClearCache={() => setIsClearCacheOpen(true)}
@@ -2749,13 +2773,13 @@ export default function App() {
               {/* Product Cards or Empty State */}
               {lists.length === 0 ? (
                 <div className="px-4 py-16 text-center flex flex-col items-center justify-center">
-                  <div className="w-16 h-16 rounded-3xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3 shadow-inner">
-                    <Plus className="w-8 h-8 text-blue-600" />
+                  <div className="w-16 h-16 rounded-3xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-3 shadow-inner">
+                    <Plus className="w-8 h-8 text-blue-600 dark:text-blue-400" />
                   </div>
-                  <h3 className="text-base font-black text-slate-800">
+                  <h3 className="text-base font-black text-slate-800 dark:text-slate-100">
                     Nenhuma lista de compras cadastrada
                   </h3>
-                  <p className="text-xs text-slate-500 max-w-xs mt-1">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mt-1">
                     Crie sua primeira lista de compras para começar a cadastrar produtos e solicitar cotações.
                   </p>
                   <div className="mt-5">
@@ -3003,8 +3027,8 @@ export default function App() {
 
         {/* 6. Modal / Visão do Portal do Fornecedor */}
         {activePortalSupplier && activePortalList && (
-          <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-            <div className="w-full max-w-2xl bg-white rounded-3xl shadow-2xl overflow-hidden max-h-[95vh] flex flex-col">
+          <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
+            <div className="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl overflow-hidden max-h-[95vh] flex flex-col">
               <SupplierPortalView
                 supplier={activePortalSupplier}
                 list={activePortalList}
@@ -3068,24 +3092,24 @@ export default function App() {
         {/* Modal de Confirmação de Exclusão Individual de Produto */}
         {productToDelete && (
           <div
-            className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+            className="fixed inset-0 z-[60] bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
             onClick={() => setProductToDelete(null)}
           >
             <div
-              className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4"
+              className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                   <AlertTriangle className="w-5 h-5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h3 className="text-base font-black text-slate-900 leading-snug">
+                  <h3 className="text-base font-black text-slate-900 dark:text-slate-100 leading-snug">
                     Excluir produto da lista?
                   </h3>
-                  <p className="text-xs text-slate-600 mt-1 leading-relaxed break-words">
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed break-words">
                     Tem certeza que deseja excluir{' '}
-                    <strong className="text-slate-900">"{productToDelete.nome}"</strong> da Lista de Compras?
+                    <strong className="text-slate-900 dark:text-slate-100">"{productToDelete.nome}"</strong> da Lista de Compras?
                   </p>
                 </div>
               </div>
@@ -3110,7 +3134,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setProductToDelete(null)}
-                  className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+                  className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>

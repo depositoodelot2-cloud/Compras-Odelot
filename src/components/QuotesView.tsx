@@ -1212,9 +1212,9 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 w-full h-full bg-slate-50 overflow-hidden relative">
+    <div className="flex-1 flex flex-col min-h-0 w-full h-full bg-slate-50 dark:bg-slate-950 overflow-hidden relative transition-colors">
       {/* Top Header matching Screenshot 3 - FIXO NO TOPO */}
-      <div className="shrink-0 z-30 bg-[#0f172a] text-white px-4 py-3 shadow-md w-full min-w-0">
+      <div className="shrink-0 z-30 bg-[#0f172a] dark:bg-slate-950 dark:border-b dark:border-slate-800 text-white px-4 py-3 shadow-md w-full min-w-0">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <button
@@ -1293,15 +1293,15 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         {subTab === 'cotar' && (
           <>
             {/* Card 1: LISTA DE COMPRAS ATIVA matching Screenshot 3 */}
-            <div className="p-4 bg-white rounded-3xl border border-slate-200/90 shadow-2xs">
+            <div className="p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-2xs transition-colors">
               <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-blue-600"></span>
+                <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400"></span>
                   Lista de Compras Ativa:
                 </span>
                 <button
                   onClick={onManageLists}
-                  className="px-3 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition-colors cursor-pointer"
+                  className="px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 text-xs font-bold transition-colors cursor-pointer"
                 >
                   Gerenciar Listas
                 </button>
@@ -1311,32 +1311,38 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 <select
                   value={activeListId}
                   onChange={(e) => onSelectList(e.target.value)}
-                  className="w-full p-3 bg-slate-50 hover:bg-slate-100 rounded-2xl border border-slate-200 text-sm font-bold text-slate-800 appearance-none pr-8 cursor-pointer focus:outline-hidden"
+                  className="w-full p-3 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-slate-100 appearance-none pr-8 cursor-pointer focus:outline-hidden transition-colors"
                 >
                   {lists.length === 0 ? (
-                    <option value="">Nenhuma lista cadastrada</option>
+                    <option value="" className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">
+                      Nenhuma lista cadastrada
+                    </option>
                   ) : (
                     lists.map((l) => (
-                      <option key={l.id} value={l.id}>
+                      <option
+                        key={l.id}
+                        value={l.id}
+                        className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                      >
                         {l.fabrica} ({l.nome}){l.isPrincipal ? ' ★' : ''}
                       </option>
                     ))
                   )}
                 </select>
-                <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ChevronDown className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
             </div>
 
             {/* Card 2: VOCÊ ESTÁ COTANDO COMO: matching Screenshot 3 */}
-            <div className="p-4 bg-white rounded-3xl border border-slate-200/90 shadow-2xs">
+            <div className="p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-2xs transition-colors">
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-blue-600" />
-                  <span className="text-[11px] font-black uppercase tracking-wider text-blue-700">
+                  <Building2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <span className="text-[11px] font-black uppercase tracking-wider text-blue-700 dark:text-blue-400">
                     Você está cotando como:
                   </span>
                 </div>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-blue-50 text-blue-700 border border-blue-200">
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60">
                   {quotedCount} de {listProducts.length} cotados
                 </span>
               </div>
@@ -1348,22 +1354,26 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                       <select
                         value={activeSupplier?.id || ''}
                         onChange={(e) => setSelectedSupplierId(e.target.value)}
-                        className="w-full p-3 bg-slate-50 hover:bg-slate-100 rounded-2xl border border-slate-200 text-sm font-bold text-slate-800 appearance-none pr-8 cursor-pointer focus:outline-hidden"
+                        className="w-full p-3 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-slate-100 appearance-none pr-8 cursor-pointer focus:outline-hidden transition-colors"
                       >
                         {enabledSuppliers.map((s) => (
-                          <option key={s.id} value={s.id}>
+                          <option
+                            key={s.id}
+                            value={s.id}
+                            className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                          >
                             {s.nome}
                           </option>
                         ))}
                       </select>
-                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <ChevronDown className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {activeSupplier && onEditSupplier && (
                         <button
                           onClick={() => onEditSupplier(activeSupplier)}
-                          className="px-3 h-11 rounded-2xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs flex items-center gap-1 transition-all border border-indigo-200 cursor-pointer shadow-2xs"
+                          className="px-3 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold text-xs flex items-center gap-1 transition-all border border-indigo-200 dark:border-indigo-800/60 cursor-pointer shadow-2xs"
                           title="Editar Fornecedor Selecionado"
                         >
                           <Edit3 className="w-4 h-4" />
@@ -1372,7 +1382,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                       )}
                       <button
                         onClick={onOpenNewSupplier}
-                        className="w-11 h-11 rounded-2xl bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 flex items-center justify-center transition-all cursor-pointer shrink-0"
+                        className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-600 dark:hover:bg-blue-600 hover:text-white text-slate-700 dark:text-slate-200 flex items-center justify-center transition-all cursor-pointer shrink-0"
                         title="Cadastrar Novo Fornecedor"
                       >
                         <Plus className="w-5 h-5" />
@@ -1381,23 +1391,23 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                   </div>
 
                   {activeSupplier && (
-                    <div className="mt-2.5 flex items-center gap-2 text-xs font-semibold text-slate-500 flex-wrap">
-                      <span className="text-emerald-600">📞 {activeSupplier.telefone}</span>
+                    <div className="mt-2.5 flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400 flex-wrap">
+                      <span className="text-emerald-600 dark:text-emerald-400">📞 {activeSupplier.telefone}</span>
                       <span>•</span>
                       <span>{activeSupplier.contatoNome}</span>
-                      <span className="ml-auto text-[10px] text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
+                      <span className="ml-auto text-[10px] text-blue-700 dark:text-blue-300 font-bold bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 rounded-md border border-blue-100 dark:border-blue-800/60">
                         Habilitado para {activeList.fabrica}
                       </span>
                     </div>
                   )}
                 </>
               ) : (
-                <div className="p-3.5 bg-amber-50 rounded-2xl border border-amber-200 text-amber-900 text-xs">
+                <div className="p-3.5 bg-amber-50 dark:bg-amber-950/40 rounded-2xl border border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200 text-xs">
                   <div className="font-bold mb-1 flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-amber-500"></span>
                     Nenhum fornecedor habilitado para a fábrica {activeList.fabrica}
                   </div>
-                  <p className="text-[11px] text-amber-700 mb-2 leading-relaxed">
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300/90 mb-2 leading-relaxed">
                     Esta lista ainda não possui fornecedores habilitados. Você pode editar a lista agora e selecionar os fornecedores que vendem produtos desta fábrica.
                   </p>
                   <button
@@ -1412,31 +1422,31 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
             {/* Card 3: Link Exclusivo e Sigiloso do Fornecedor matching Screenshot 3 */}
             {activeSupplier && (
-              <div className="p-4 bg-gradient-to-br from-blue-50/80 to-slate-50 rounded-3xl border border-blue-200/80 shadow-2xs space-y-3">
+              <div className="p-4 bg-gradient-to-br from-blue-50/80 to-slate-50 dark:from-slate-900 dark:to-slate-900 rounded-3xl border border-blue-200/80 dark:border-slate-800 shadow-2xs space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 mt-0.5">
+                    <div className="w-8 h-8 rounded-xl bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0 mt-0.5">
                       <Lock className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-xs font-black text-slate-900 leading-snug">
+                      <h3 className="text-xs font-black text-slate-900 dark:text-slate-100 leading-snug">
                         Quer que {activeSupplier.nome} preencha seus próprios preços?
                       </h3>
-                      <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                        Ele terá acesso <strong>exclusivo e sigiloso</strong>: não verá outros concorrentes nem poderá trocar para outra empresa.
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                        Ele terá acesso <strong className="text-slate-800 dark:text-slate-200">exclusivo e sigiloso</strong>: não verá outros concorrentes nem poderá trocar para outra empresa.
                       </p>
                     </div>
                   </div>
 
-                  <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <div className="w-8 h-8 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
                     <Mail className="w-4 h-4" />
                   </div>
                 </div>
 
-                <div className="bg-white p-3 rounded-2xl border border-blue-100 text-xs font-mono space-y-2">
+                <div className="bg-white dark:bg-slate-950 p-3 rounded-2xl border border-blue-100 dark:border-slate-800 text-xs font-mono space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="truncate text-slate-700">
-                      <strong className="text-slate-900">E-MAIL DE ACESSO:</strong> {activeSupplier.email}
+                    <span className="truncate text-slate-700 dark:text-slate-300">
+                      <strong className="text-slate-900 dark:text-slate-100">E-MAIL DE ACESSO:</strong> {activeSupplier.email}
                     </span>
                     <button
                       type="button"
@@ -1445,14 +1455,14 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                         setCopiedEmail(true);
                         setTimeout(() => setCopiedEmail(false), 2000);
                       }}
-                      className="text-[10px] text-blue-600 hover:text-blue-800 font-bold ml-2 underline cursor-pointer shrink-0"
+                      className="text-[10px] text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-bold ml-2 underline cursor-pointer shrink-0"
                     >
                       {copiedEmail ? 'Copiado!' : 'Copiar'}
                     </button>
                   </div>
-                  <div className="flex items-center justify-between pt-1.5 border-t border-slate-100">
-                    <span className="truncate text-slate-700">
-                      <strong className="text-slate-900">SENHA DE ACESSO:</strong> {activeSupplier.senha || 'forn#2026'}
+                  <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                    <span className="truncate text-slate-700 dark:text-slate-300">
+                      <strong className="text-slate-900 dark:text-slate-100">SENHA DE ACESSO:</strong> {activeSupplier.senha || 'forn#2026'}
                     </span>
                     <button
                       type="button"
@@ -1461,7 +1471,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                         setCopiedSenha(true);
                         setTimeout(() => setCopiedSenha(false), 2000);
                       }}
-                      className="text-[10px] text-blue-600 hover:text-blue-800 font-bold ml-2 underline cursor-pointer shrink-0"
+                      className="text-[10px] text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-bold ml-2 underline cursor-pointer shrink-0"
                     >
                       {copiedSenha ? 'Copiado!' : 'Copiar'}
                     </button>
@@ -1491,13 +1501,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                         <button
                           type="button"
                           onClick={handleCopyLink}
-                          className="py-2.5 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                          className="py-2.5 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-2xs"
                           title="Copiar link da cotação para a área de transferência"
                         >
                           {copiedLink ? (
-                            <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                           ) : (
-                            <Copy className="w-4 h-4 text-blue-600 shrink-0" />
+                            <Copy className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                           )}
                           <span>{copiedLink ? 'Link Copiado!' : 'Copiar Link'}</span>
                         </button>
@@ -1514,10 +1524,10 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                             }
                             handleOpenDirectLink();
                           }}
-                          className="py-2.5 px-3 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-blue-800 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-2xs text-center"
+                          className="py-2.5 px-3 rounded-xl border border-blue-200 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-800 dark:text-blue-300 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-2xs text-center"
                           title="Abrir o link direto do fornecedor em uma nova aba do navegador"
                         >
-                          <ExternalLink className="w-4 h-4 text-blue-600 shrink-0" />
+                          <ExternalLink className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                           <span>Abrir Link</span>
                         </a>
 
@@ -1544,7 +1554,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenPortalModal(activeSupplier, activeList)}
-                          className="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-xs"
+                          className="py-2.5 px-3 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-black dark:hover:bg-slate-700 border border-transparent dark:border-slate-700 text-white text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-xs"
                           title="Simular visualização do portal dentro do sistema"
                         >
                           <Eye className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1557,8 +1567,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
                 {/* Feedback Toast Notification */}
                 {copyToast && (
-                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2 animate-in fade-in duration-200">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 text-xs flex items-center gap-2 animate-in fade-in duration-200">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span className="font-medium">{copyToast}</span>
                   </div>
                 )}
@@ -1568,13 +1578,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
             {/* Table / Cards of Products to Price */}
             <div className="space-y-3">
               <div className="flex items-center justify-between px-1">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Produtos da Lista ({listProducts.length} itens)
                 </span>
               </div>
 
               {listProducts.length === 0 ? (
-                <div className="p-8 text-center bg-white rounded-3xl border border-slate-200 text-slate-400 text-xs">
+                <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 text-xs">
                   Nenhum produto cadastrado na lista {activeList.nome}. Volte para a aba LISTA para cadastrar produtos.
                 </div>
               ) : (
@@ -1596,11 +1606,11 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                   return (
                     <div
                       key={p.id}
-                      className="relative p-3 sm:p-4 bg-white rounded-2xl border border-slate-200 shadow-2xs hover:border-blue-300 transition-all space-y-2.5"
+                      className="relative p-3 sm:p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs hover:border-blue-300 dark:hover:border-blue-700 transition-all space-y-2.5"
                     >
                       {/* Numeração sequencial discreta no canto superior esquerdo */}
                       <span
-                        className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200/90 ring-2 ring-white text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
+                        className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200/90 dark:border-slate-700 ring-2 ring-white dark:ring-slate-900 text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
                         aria-hidden="true"
                       >
                         {idx + 1}
@@ -1620,8 +1630,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                               }}
                               className={`w-14 h-14 sm:w-16 sm:h-16 rounded-xl border flex items-center justify-center shrink-0 overflow-hidden shadow-2xs relative group select-none ${
                                 productPhoto
-                                  ? 'border-slate-300 bg-white cursor-pointer hover:ring-2 hover:ring-blue-400'
-                                  : 'border-dashed border-slate-200 bg-slate-50/80'
+                                  ? 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer hover:ring-2 hover:ring-blue-400'
+                                  : 'border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60'
                               }`}
                               title={productPhoto ? 'Clique para ampliar a foto do produto' : 'Produto sem foto anexada'}
                             >
@@ -1637,9 +1647,9 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                   </div>
                                 </>
                               ) : (
-                                <div className="flex flex-col items-center justify-center text-slate-300 p-1 text-center">
-                                  <Package className="w-5 h-5 text-slate-300 stroke-[1.6]" />
-                                  <span className="text-[9px] font-semibold text-slate-400 leading-none mt-1">
+                                <div className="flex flex-col items-center justify-center text-slate-300 dark:text-slate-600 p-1 text-center">
+                                  <Package className="w-5 h-5 text-slate-300 dark:text-slate-600 stroke-[1.6]" />
+                                  <span className="text-[9px] font-semibold text-slate-400 dark:text-slate-500 leading-none mt-1">
                                     Foto
                                   </span>
                                 </div>
@@ -1657,12 +1667,12 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                               {pConfig.label} ({pConfig.letter})
                             </span>
                             {p.marca && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                                 {p.marca}
                               </span>
                             )}
                           </div>
-                          <h4 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
+                          <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug">
                             {p.nome}
                           </h4>
                         </div>
@@ -1670,10 +1680,10 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                         {/* Subtotal */}
                         {subtotal > 0 && (
                           <div className="text-right shrink-0">
-                            <span className="text-[9.5px] uppercase font-bold text-slate-400 block">
+                            <span className="text-[9.5px] uppercase font-bold text-slate-400 dark:text-slate-500 block">
                               Total
                             </span>
-                            <span className="text-xs sm:text-sm font-black text-emerald-700">
+                            <span className="text-xs sm:text-sm font-black text-emerald-700 dark:text-emerald-400">
                               {formatCurrency(subtotal)}
                             </span>
                           </div>
@@ -1681,14 +1691,14 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                       </div>
 
                       {/* Inputs Linha 1: Preço e Qtd */}
-                      <div className="grid grid-cols-12 gap-2 pt-2 border-t border-slate-100 items-end">
+                      <div className="grid grid-cols-12 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 items-end">
                         {/* Preço com máscara e alinhamento à direita */}
                         <div className="col-span-7 sm:col-span-8">
-                          <label className="text-[10.5px] font-bold text-slate-600 block mb-0.5">
+                          <label className="text-[10.5px] font-bold text-slate-600 dark:text-slate-400 block mb-0.5">
                             Preço
                           </label>
                           <div className="relative">
-                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 pointer-events-none select-none">
+                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 dark:text-slate-500 pointer-events-none select-none">
                               R$
                             </span>
                             <input
@@ -1718,14 +1728,14 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                 const val = parseBRLInput(e.target.value);
                                 handleItemFieldChange(p.id, 'precoUnitario', val);
                               }}
-                              className="w-full pl-8 pr-2.5 py-1.5 rounded-xl border border-slate-300 focus:border-blue-600 text-xs font-black text-slate-900 text-right outline-hidden bg-slate-50/50"
+                              className="w-full pl-8 pr-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-blue-500 text-xs font-black text-slate-900 dark:text-slate-100 text-right outline-hidden bg-slate-50/50 dark:bg-slate-800/80 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                             />
                           </div>
                         </div>
 
                         {/* Qtd (sempre inicia com 1) */}
                         <div className="col-span-5 sm:col-span-4">
-                          <label className="text-[10.5px] font-bold text-slate-600 block mb-0.5">
+                          <label className="text-[10.5px] font-bold text-slate-600 dark:text-slate-400 block mb-0.5">
                             Qtd
                           </label>
                           <input
@@ -1773,7 +1783,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                 handleItemFieldChange(p.id, 'quantidade', num);
                               }
                             }}
-                            className="w-full px-2 py-1.5 rounded-xl border border-slate-300 focus:border-blue-600 text-xs font-bold text-slate-900 text-center outline-hidden bg-slate-50/50"
+                            className="w-full px-2 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-blue-500 text-xs font-bold text-slate-900 dark:text-slate-100 text-center outline-hidden bg-slate-50/50 dark:bg-slate-800/80 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                           />
                         </div>
                       </div>
@@ -1782,7 +1792,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                       <div className="grid grid-cols-12 gap-2 pt-1.5 items-end">
                         {/* Marca */}
                         <div className="col-span-6 sm:col-span-6">
-                          <label className="text-[10.5px] font-bold text-slate-600 block mb-0.5">
+                          <label className="text-[10.5px] font-bold text-slate-600 dark:text-slate-400 block mb-0.5">
                             Marca
                           </label>
                           <input
@@ -1795,13 +1805,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                             onChange={(e) =>
                               handleItemFieldChange(p.id, 'ma', e.target.value)
                             }
-                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 focus:border-blue-600 text-xs font-semibold text-slate-800 outline-hidden bg-slate-50/50"
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-blue-500 text-xs font-semibold text-slate-800 dark:text-slate-100 outline-hidden bg-slate-50/50 dark:bg-slate-800/80"
                           />
                         </div>
 
                         {/* Observação (Obs.:) */}
                         <div className="col-span-6 sm:col-span-6">
-                          <label className="text-[10.5px] font-bold text-slate-600 block mb-0.5">
+                          <label className="text-[10.5px] font-bold text-slate-600 dark:text-slate-400 block mb-0.5">
                             Obs.:
                           </label>
                           <input
@@ -1814,7 +1824,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                             onChange={(e) =>
                               handleItemFieldChange(p.id, 'observacao', e.target.value)
                             }
-                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 focus:border-blue-600 text-xs font-semibold text-slate-800 outline-hidden bg-slate-50/50"
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-blue-500 text-xs font-semibold text-slate-800 dark:text-slate-100 outline-hidden bg-slate-50/50 dark:bg-slate-800/80"
                           />
                         </div>
                       </div>
@@ -1829,11 +1839,11 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         {/* SUBTAB 2: DISPUTA DE PREÇOS */}
         {subTab === 'disputa' && (
           <div className="space-y-4">
-            <div className="p-4 bg-gradient-to-r from-amber-50 to-orange-50 rounded-3xl border border-amber-200">
+            <div className="p-4 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-950/40 dark:to-orange-950/30 rounded-3xl border border-amber-200 dark:border-amber-800/60">
               <div className="flex items-center justify-between gap-3 mb-1">
                 <div className="flex items-center gap-2">
-                  <Trophy className="w-5 h-5 text-amber-600" />
-                  <h3 className="text-sm font-black text-amber-900 uppercase">
+                  <Trophy className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                  <h3 className="text-sm font-black text-amber-900 dark:text-amber-200 uppercase">
                     Disputa de Menor Preço - Fábrica {activeList.fabrica}
                   </h3>
                 </div>
@@ -1842,7 +1852,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                     type="button"
                     onClick={handleManualRefresh}
                     disabled={isRefreshing}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600/10 hover:bg-amber-600/20 text-amber-900 text-xs font-bold transition-all cursor-pointer border border-amber-300"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600/10 dark:bg-amber-500/20 hover:bg-amber-600/20 dark:hover:bg-amber-500/30 text-amber-900 dark:text-amber-200 text-xs font-bold transition-all cursor-pointer border border-amber-300 dark:border-amber-700/70"
                     title="Atualizar cotações recebidas dos fornecedores"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
@@ -1850,7 +1860,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                   </button>
                 )}
               </div>
-              <p className="text-xs text-amber-800">
+              <p className="text-xs text-amber-800 dark:text-amber-300/90">
                 O fornecedor de menor preço é sempre identificado em <strong>1º lugar</strong>. Você pode clicar em <strong>"Escolher"</strong> em um, dois ou mais fornecedores para o mesmo produto e distribuir as quantidades entre eles.
               </p>
             </div>
@@ -1941,15 +1951,15 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                   <div
                     key={p.id}
                     data-disputa-product-id={p.id}
-                    className={`relative p-3.5 sm:p-4 bg-white rounded-2xl border shadow-2xs space-y-3 transition-all ${
+                    className={`relative p-3.5 sm:p-4 bg-white dark:bg-slate-900 rounded-2xl border shadow-2xs space-y-3 transition-all ${
                       hasManualSelections
-                        ? 'border-emerald-300 ring-1 ring-emerald-400/20'
-                        : 'border-slate-200'
+                        ? 'border-emerald-300 dark:border-emerald-700 ring-1 ring-emerald-400/20'
+                        : 'border-slate-200 dark:border-slate-800'
                     }`}
                   >
                     {/* Numeração sequencial discreta no canto superior esquerdo */}
                     <span
-                      className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200/90 ring-2 ring-white text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
+                      className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200/90 dark:border-slate-700 ring-2 ring-white dark:ring-slate-900 text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
                       aria-hidden="true"
                     >
                       {prodIdx + 1}
@@ -1970,8 +1980,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                               }}
                               className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 overflow-hidden shadow-2xs relative group select-none ${
                                 productPhoto
-                                  ? 'border-slate-300 bg-white cursor-pointer hover:ring-2 hover:ring-blue-400'
-                                  : 'border-dashed border-slate-200 bg-slate-50/80'
+                                  ? 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer hover:ring-2 hover:ring-blue-400'
+                                  : 'border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60'
                               }`}
                               title={productPhoto ? 'Clique para ampliar foto' : 'Sem foto'}
                             >
@@ -1987,22 +1997,22 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                   </div>
                                 </>
                               ) : (
-                                <Package className="w-5 h-5 text-slate-300 stroke-[1.6]" />
+                                <Package className="w-5 h-5 text-slate-300 dark:text-slate-600 stroke-[1.6]" />
                               )}
                             </div>
                           );
                         })()}
 
                         <div className="min-w-0 flex-1">
-                          <h4 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
+                          <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug">
                             {p.nome}
                           </h4>
                           <div className="flex items-center gap-2 flex-wrap mt-0.5">
-                            <span className="text-[11px] text-slate-500">
-                              Qtd: <strong className="text-slate-700">{p.quantidade} {p.unidade}</strong>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Qtd: <strong className="text-slate-700 dark:text-slate-200">{p.quantidade} {p.unidade}</strong>
                             </span>
                             {hasManualSelections && (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
                                 {validSelectedAllocations.length}{' '}
                                 {validSelectedAllocations.length === 1 ? 'selecionado' : 'selecionados'}
                               </span>
@@ -2017,12 +2027,12 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                       <div
                         className={`px-3 py-2 rounded-xl border text-[11px] flex items-center justify-between gap-2 flex-wrap ${
                           targetTotalQty === 0
-                            ? 'bg-blue-50/80 border-blue-200 text-blue-900'
+                            ? 'bg-blue-50/80 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800/60 text-blue-900 dark:text-blue-200'
                             : diffQty === 0
-                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
                             : diffQty < 0
-                            ? 'bg-amber-50 border-amber-300 text-amber-900'
-                            : 'bg-rose-50 border-rose-300 text-rose-900'
+                            ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800/60 text-amber-900 dark:text-amber-200'
+                            : 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-800/60 text-rose-900 dark:text-rose-200'
                         }`}
                       >
                         <div className="flex items-center gap-1.5 font-semibold">
@@ -2040,8 +2050,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                               diffQty === 0
                                 ? 'bg-emerald-600 text-white'
                                 : diffQty < 0
-                                ? 'bg-amber-200 text-amber-950'
-                                : 'bg-rose-200 text-rose-950'
+                                ? 'bg-amber-200 dark:bg-amber-900/80 text-amber-950 dark:text-amber-100'
+                                : 'bg-rose-200 dark:bg-rose-900/80 text-rose-950 dark:text-rose-100'
                             }`}
                           >
                             {diffQty === 0
@@ -2059,21 +2069,21 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                       <div
                         className={`p-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2 animate-in fade-in duration-150 ${
                           winnerSavingMap[p.id].status === 'saving'
-                            ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                            ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 border border-blue-200 dark:border-blue-800/60'
                             : winnerSavingMap[p.id].status === 'saved'
-                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-300'
-                            : 'bg-rose-50 text-rose-800 border border-rose-300'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-800/60'
+                            : 'bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-800/60'
                         }`}
                       >
                         <div className="flex items-center gap-2">
                           {winnerSavingMap[p.id].status === 'saving' && (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0" />
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
                           )}
                           {winnerSavingMap[p.id].status === 'saved' && (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                           )}
                           {winnerSavingMap[p.id].status === 'error' && (
-                            <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
                           )}
                           <span>
                             {winnerSavingMap[p.id].status === 'saving'
@@ -2085,9 +2095,9 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                     )}
 
                     {/* Ranking de fornecedores cotados: 1º (menor preço) sempre preservado, múltipla seleção independente */}
-                    <div className="pt-2 border-t border-slate-100 space-y-2">
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
                       {sortedQuotedRows.length === 0 ? (
-                        <div className="p-3 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-center text-xs text-slate-400">
+                        <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl text-center text-xs text-slate-400 dark:text-slate-500">
                           Nenhum fornecedor cotou este item ainda.
                         </div>
                       ) : (
@@ -2103,10 +2113,10 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                               key={r.supplierId}
                               className={`p-2.5 sm:p-3 rounded-xl border flex flex-col gap-1 transition-all ${
                                 isSelected
-                                  ? 'bg-emerald-50/95 border-emerald-400 ring-2 ring-emerald-500/25 shadow-xs'
+                                  ? 'bg-emerald-50/95 dark:bg-emerald-950/45 border-emerald-400 dark:border-emerald-700 ring-2 ring-emerald-500/25 shadow-xs'
                                   : isLowestWinner
-                                  ? 'bg-amber-50/45 border-amber-300/90 shadow-2xs'
-                                  : 'bg-slate-50/80 hover:bg-blue-50/70 border-slate-200 hover:border-blue-300 text-slate-700'
+                                  ? 'bg-amber-50/45 dark:bg-amber-950/30 border-amber-300/90 dark:border-amber-700/70 shadow-2xs'
+                                  : 'bg-slate-50/80 dark:bg-slate-800/70 hover:bg-blue-50/70 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-blue-300 dark:hover:border-blue-700 text-slate-700 dark:text-slate-200'
                               }`}
                             >
                               <div className="flex items-center justify-between gap-2.5">
@@ -2118,7 +2128,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                         ? 'bg-emerald-600 text-white shadow-xs'
                                         : isLowestWinner
                                         ? 'bg-amber-500 text-white shadow-xs'
-                                        : 'bg-slate-200/90 text-slate-600'
+                                        : 'bg-slate-200/90 dark:bg-slate-700 text-slate-600 dark:text-slate-200'
                                     }`}
                                   >
                                     {idx + 1}º
@@ -2128,8 +2138,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                       <span
                                         className={`text-xs truncate ${
                                           isSelected || isLowestWinner
-                                            ? 'font-black text-slate-900'
-                                            : 'font-semibold text-slate-800'
+                                            ? 'font-black text-slate-900 dark:text-slate-100'
+                                            : 'font-semibold text-slate-800 dark:text-slate-200'
                                         }`}
                                       >
                                         {r.supplierName}:
@@ -2138,17 +2148,17 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                         <span
                                           className={`px-2 py-0.5 rounded-full text-[9.5px] font-black border flex items-center gap-1 ${
                                             isSelected
-                                              ? 'bg-emerald-200/80 text-emerald-900 border-emerald-300'
-                                              : 'bg-amber-100 text-amber-900 border-amber-300'
+                                              ? 'bg-emerald-200/80 dark:bg-emerald-900/70 text-emerald-900 dark:text-emerald-200 border-emerald-300 dark:border-emerald-700'
+                                              : 'bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border-amber-300 dark:border-amber-700/70'
                                           }`}
                                         >
-                                          <Trophy className="w-2.5 h-2.5 text-amber-600" />
+                                          <Trophy className="w-2.5 h-2.5 text-amber-600 dark:text-amber-400" />
                                           1º Lugar (Menor Preço)
                                         </span>
                                       )}
                                       {isSelected && !isLowestWinner && (
-                                        <span className="px-2 py-0.5 rounded-full text-[9.5px] font-black bg-emerald-200/80 text-emerald-900 border border-emerald-300 flex items-center gap-1">
-                                          <Check className="w-2.5 h-2.5 text-emerald-700" />
+                                        <span className="px-2 py-0.5 rounded-full text-[9.5px] font-black bg-emerald-200/80 dark:bg-emerald-900/70 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 flex items-center gap-1">
+                                          <Check className="w-2.5 h-2.5 text-emerald-700 dark:text-emerald-300" />
                                           Selecionado
                                         </span>
                                       )}
@@ -2162,10 +2172,10 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                     <span
                                       className={`text-xs sm:text-sm font-black block ${
                                         isSelected
-                                          ? 'text-emerald-700'
+                                          ? 'text-emerald-700 dark:text-emerald-400'
                                           : isLowestWinner
-                                          ? 'text-amber-800'
-                                          : 'text-slate-800'
+                                          ? 'text-amber-800 dark:text-amber-300'
+                                          : 'text-slate-800 dark:text-slate-100'
                                       }`}
                                     >
                                       {formatCurrency(r.price)}
@@ -2220,11 +2230,11 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                           false
                                         );
                                       }}
-                                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-blue-600 hover:text-white hover:border-blue-600 text-slate-700 text-[11px] font-bold transition-all cursor-pointer shadow-2xs flex items-center gap-1.5 disabled:opacity-50"
+                                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-blue-600 dark:hover:bg-blue-600 hover:text-white hover:border-blue-600 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition-all cursor-pointer shadow-2xs flex items-center gap-1.5 disabled:opacity-50"
                                     >
                                       {isSavingThisRow ? (
                                         <>
-                                          <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
+                                          <Loader2 className="w-3 h-3 animate-spin text-blue-600 dark:text-blue-400" />
                                           <span>Salvando...</span>
                                         </>
                                       ) : (
@@ -2235,9 +2245,9 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                 </div>
                               </div>
 
-                              <div className="pl-[34px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-slate-500 font-medium">
+                              <div className="pl-[34px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400 font-medium">
                                 <span className="shrink-0">
-                                  Qtd: <strong className="font-semibold text-slate-600">{r.quantidade}</strong>
+                                  Qtd: <strong className="font-semibold text-slate-600 dark:text-slate-300">{r.quantidade}</strong>
                                 </span>
                                 {r.ma && (
                                   <span className="break-words">
@@ -2261,17 +2271,17 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         {subTab === 'listas' && (
           <div className="space-y-4">
             {/* Header Card: Listas de Pedidos por Fornecedor com botão PDF e Seletor */}
-            <div className="p-4 bg-white rounded-3xl border border-slate-200 shadow-2xs space-y-3.5">
+            <div className="p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3.5 transition-colors">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5 border border-blue-100">
+                  <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 mt-0.5 border border-blue-100 dark:border-blue-800/60">
                     <FileText className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-black text-slate-900 leading-snug">
+                    <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 leading-snug">
                       Listas de Pedidos por Fornecedor
                     </h3>
-                    <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
                       Produtos onde cada fornecedor teve o melhor preço ou foi escolhido. Edite a quantidade antes de gerar o PDF.
                     </p>
                   </div>
@@ -2289,45 +2299,49 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
               </div>
 
               <div>
-                <label className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block mb-1.5">
+                <label className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1.5">
                   SELECIONE O FORNECEDOR:
                 </label>
                 <div className="relative">
-                  <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Building2 className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <select
                     value={activeOrderSupplier?.id || ''}
                     onChange={(e) => setSelectedOrderSupplierId(e.target.value)}
-                    className="w-full pl-9 pr-9 py-2.5 rounded-2xl border border-slate-300 bg-white font-bold text-xs text-slate-800 focus:border-blue-600 outline-hidden shadow-2xs appearance-none cursor-pointer"
+                    className="w-full pl-9 pr-9 py-2.5 rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold text-xs text-slate-800 dark:text-slate-100 focus:border-blue-600 dark:focus:border-blue-500 outline-hidden shadow-2xs appearance-none cursor-pointer transition-colors"
                   >
                     {(enabledSuppliers.length > 0 ? enabledSuppliers : suppliers).map((s) => {
                       const wonCount = wonProductsBySupplier[s.id]?.length || 0;
                       return (
-                        <option key={s.id} value={s.id}>
+                        <option
+                          key={s.id}
+                          value={s.id}
+                          className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                        >
                           {s.nome} ({wonCount} {wonCount === 1 ? 'item' : 'itens'})
                         </option>
                       );
                     })}
                   </select>
-                  <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <ChevronDown className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
             </div>
 
             {/* Card de Resumo do Pedido do Fornecedor */}
             {activeOrderSupplier && (
-              <div className="p-4 bg-white rounded-3xl border border-slate-200 shadow-2xs space-y-3.5">
+              <div className="p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3.5 transition-colors">
                 {/* Banner Verde: Valor Total do Pedido */}
-                <div className="p-3.5 rounded-2xl bg-emerald-50/90 border border-emerald-200/90 flex items-center justify-between">
+                <div className="p-3.5 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/45 border border-emerald-200/90 dark:border-emerald-800/60 flex items-center justify-between">
                   <div>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 block">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 block">
                       VALOR TOTAL DO PEDIDO
                     </span>
-                    <span className="text-[11px] text-emerald-800 font-medium block mt-0.5">
+                    <span className="text-[11px] text-emerald-800 dark:text-emerald-300 font-medium block mt-0.5">
                       Soma de todos os subtotais dos produtos ganhos
                     </span>
                   </div>
                   <div className="text-right">
-                    <span className="text-xl sm:text-2xl font-black text-emerald-800 tracking-tight">
+                    <span className="text-xl sm:text-2xl font-black text-emerald-800 dark:text-emerald-400 tracking-tight">
                       {formatCurrency(totalOrderValue)}
                     </span>
                   </div>
@@ -2336,15 +2350,15 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 {/* Fornecedor, Badge e Contato */}
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h4 className="text-base font-black text-slate-900">
+                    <h4 className="text-base font-black text-slate-900 dark:text-slate-100">
                       {activeOrderSupplier.nome}
                     </h4>
-                    <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
-                      <Trophy className="w-3 h-3 text-amber-600" />
+                    <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-black bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 flex items-center gap-1">
+                      <Trophy className="w-3 h-3 text-amber-600 dark:text-amber-400" />
                       {wonItemsForActiveSupplier.length} {wonItemsForActiveSupplier.length === 1 ? 'produto ganho' : 'produtos ganhos'}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 font-medium mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
                     {activeOrderSupplier.telefone || 'Sem telefone'} • {activeOrderSupplier.email || 'Sem e-mail'}
                   </p>
                 </div>
@@ -2375,11 +2389,11 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                     type="button"
                     onClick={handleCopyOrderSummary}
                     disabled={wonItemsForActiveSupplier.length === 0}
-                    className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 transition-all cursor-pointer shadow-2xs"
+                    className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-200 transition-all cursor-pointer shadow-2xs"
                     title="Copiar dados do pedido"
                   >
                     {copiedOrderText ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                     ) : (
                       <Copy className="w-4 h-4" />
                     )}
@@ -2387,9 +2401,9 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 </div>
 
                 {/* Banner de Aviso Amarelo */}
-                <div className="p-3 bg-amber-50/80 rounded-2xl border border-amber-200/80 flex items-start gap-2.5">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <p className="text-[11.5px] text-amber-900 leading-relaxed">
+                <div className="p-3 bg-amber-50/80 dark:bg-amber-950/40 rounded-2xl border border-amber-200/80 dark:border-amber-800/60 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <p className="text-[11.5px] text-amber-900 dark:text-amber-200 leading-relaxed">
                     <strong>Ajuste as quantidades desejadas abaixo:</strong> você pode aumentar, diminuir ou zerar qualquer produto antes de gerar o PDF ou enviar por WhatsApp.
                   </p>
                 </div>
@@ -2399,12 +2413,12 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
             {/* Lista dos Produtos Ganhos com Stepper de Quantidade */}
             <div className="space-y-3">
               {wonItemsForActiveSupplier.length === 0 ? (
-                <div className="p-8 text-center bg-white rounded-3xl border border-slate-200 text-slate-500 text-xs space-y-2">
-                  <Package className="w-8 h-8 text-slate-300 mx-auto" />
-                  <p className="font-bold text-slate-700">
+                <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-xs space-y-2">
+                  <Package className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+                  <p className="font-bold text-slate-700 dark:text-slate-200">
                     Nenhum produto ganho por {activeOrderSupplier?.nome || 'este fornecedor'} nesta lista.
                   </p>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-slate-400 dark:text-slate-500">
                     Insira cotações na aba "Cotar" ou escolha fornecedores na aba "Disputa" para montar os pedidos automaticamente.
                   </p>
                 </div>
@@ -2418,11 +2432,11 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                   return (
                     <div
                       key={`${item.product.id}_${activeOrderSupplier?.id || 'sup'}`}
-                      className="p-4 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-2.5"
+                      className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs space-y-2.5"
                     >
                       {/* Top: Número, Foto e Nome do Produto */}
                       <div className="flex items-start gap-2.5 min-w-0">
-                        <span className="w-6 h-6 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center text-xs font-black shrink-0 mt-0.5">
+                        <span className="w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center text-xs font-black shrink-0 mt-0.5">
                           {idx + 1}
                         </span>
                         {/* Foto do Produto */}
@@ -2437,8 +2451,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                               }}
                               className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 overflow-hidden shadow-2xs relative group select-none ${
                                 itemPhoto
-                                  ? 'border-slate-300 bg-white cursor-pointer hover:ring-2 hover:ring-blue-400'
-                                  : 'border-dashed border-slate-200 bg-slate-50/80'
+                                  ? 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer hover:ring-2 hover:ring-blue-400'
+                                  : 'border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60'
                               }`}
                               title={itemPhoto ? 'Clique para ampliar foto' : 'Sem foto'}
                             >
@@ -2454,28 +2468,28 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                   </div>
                                 </>
                               ) : (
-                                <Package className="w-4 h-4 text-slate-300 stroke-[1.6]" />
+                                <Package className="w-4 h-4 text-slate-300 dark:text-slate-600 stroke-[1.6]" />
                               )}
                             </div>
                           );
                         })()}
                         <div className="min-w-0 flex-1">
-                          <h4 className="text-sm font-bold text-slate-900 leading-snug">
+                          <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug">
                             {item.product.nome}
                           </h4>
                         </div>
                       </div>
 
                       {/* Stepper QTD A COMPRAR (abaixo da imagem e nome) */}
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
                           QTD A COMPRAR:
                         </span>
                         <div className="flex items-center gap-1.5 justify-end">
                           <button
                             type="button"
                             onClick={() => handleUpdateOrderQty(item.product.id, -1)}
-                            className="w-7 h-7 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center transition-colors cursor-pointer text-sm"
+                            className="w-7 h-7 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold flex items-center justify-center transition-colors cursor-pointer text-sm"
                           >
                             -
                           </button>
@@ -2505,58 +2519,58 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                 parseInt(e.target.value) || 0
                               )
                             }
-                            className="w-12 h-7 rounded-lg border border-slate-300 bg-white text-center font-bold text-xs text-slate-900 focus:border-blue-600 outline-hidden"
+                            className="w-12 h-7 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-center font-bold text-xs text-slate-900 dark:text-slate-100 focus:border-blue-600 dark:focus:border-blue-500 outline-hidden"
                           />
                           <button
                             type="button"
                             onClick={() => handleUpdateOrderQty(item.product.id, 1)}
-                            className="w-7 h-7 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center transition-colors cursor-pointer text-sm"
+                            className="w-7 h-7 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold flex items-center justify-center transition-colors cursor-pointer text-sm"
                           >
                             +
                           </button>
-                          <span className="text-xs font-semibold text-slate-600 min-w-[20px] text-left">
+                          <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 min-w-[20px] text-left">
                             {item.product.unidade}
                           </span>
                         </div>
                       </div>
 
                       {/* Middle: Badge Cotado e Subtotal */}
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                        <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                        <span className="px-2.5 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 text-xs font-bold">
                           Cotado: {formatCurrency(item.price)}/{item.product.unidade}
                         </span>
-                        <span className="text-xs font-black text-slate-900">
+                        <span className="text-xs font-black text-slate-900 dark:text-slate-100">
                           Subtotal: {formatCurrency(subtotal)}
                         </span>
                       </div>
 
                       {/* Bottom: Marca, Badge Menor Preço/Escolhido e Quantidades */}
-                      <div className="text-[11px] text-slate-500 space-y-1 pt-0.5">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-1 pt-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           {Boolean(item.ma && item.ma.trim()) && (
                             <span>
-                              Marca: <strong className="text-slate-700">{item.ma!.trim()}</strong>
+                              Marca: <strong className="text-slate-700 dark:text-slate-200">{item.ma!.trim()}</strong>
                             </span>
                           )}
                           {item.isLowestPrice ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 flex items-center gap-1">
                               🏅 Menor Preço
                             </span>
                           ) : item.isManualChoice ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 flex items-center gap-1">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700/70 flex items-center gap-1">
                               🏆 Selecionado
                             </span>
                           ) : null}
                           {item.isSplitOrder && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60">
                               Dividido ({item.splitCount} fornecedores)
                             </span>
                           )}
                         </div>
-                        <div className="text-[10.5px] text-slate-500">
-                          Qtd informada pelo fornecedor: <strong className="text-slate-700">{item.supplierQty} {item.product.unidade}</strong>
+                        <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                          Qtd informada pelo fornecedor: <strong className="text-slate-700 dark:text-slate-200">{item.supplierQty} {item.product.unidade}</strong>
                         </div>
-                        <div className="text-[10.5px] text-slate-400">
+                        <div className="text-[10.5px] text-slate-400 dark:text-slate-500">
                           Qtd necessária no produto: {item.product.quantidade} {item.product.unidade}
                         </div>
                       </div>
@@ -2568,15 +2582,15 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
             {/* Aviso de itens não cotados (conforme imagem) */}
             {unquotedProducts.length > 0 && (
-              <div className="p-4 bg-slate-100/90 rounded-2xl border border-slate-200/90 flex items-start gap-3">
-                <div className="w-5 h-5 rounded-full bg-amber-100 text-amber-700 border border-amber-300 flex items-center justify-center shrink-0 mt-0.5 text-xs font-black">
+              <div className="p-4 bg-slate-100/90 dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 flex items-start gap-3">
+                <div className="w-5 h-5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-700/70 flex items-center justify-center shrink-0 mt-0.5 text-xs font-black">
                   !
                 </div>
                 <div>
-                  <h5 className="text-xs font-bold text-slate-900 leading-snug">
+                  <h5 className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-snug">
                     {unquotedProducts.length} {unquotedProducts.length === 1 ? 'item ainda não possui' : 'itens ainda não possuem'} nenhuma cotação cadastrada
                   </h5>
-                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
                     Para que apareçam na lista de um fornecedor, insira a cotação na aba "Cotar" ou envie o link do portal para o distribuidor.
                   </p>
                 </div>
@@ -2593,10 +2607,10 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
           onClick={() => setPreviewImage(null)}
         >
           <div
-            className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200 relative animate-in fade-in zoom-in-95 duration-150"
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-800 relative animate-in fade-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-3.5 bg-slate-900 text-white flex items-center justify-between">
+            <div className="p-3.5 bg-slate-900 dark:bg-slate-950 text-white flex items-center justify-between border-b border-slate-800">
               <div className="flex items-center gap-2 min-w-0 pr-2">
                 <Package className="w-4 h-4 text-blue-400 shrink-0" />
                 <h4 className="text-xs font-bold truncate">
@@ -2611,20 +2625,20 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-3 bg-slate-100 flex items-center justify-center min-h-[250px] max-h-[70vh]">
+            <div className="p-3 bg-slate-100 dark:bg-slate-950 flex items-center justify-center min-h-[250px] max-h-[70vh]">
               <img
                 src={previewImage.url}
                 alt={previewImage.title}
                 className="max-h-[65vh] w-auto max-w-full object-contain rounded-xl shadow-xs"
               />
             </div>
-            <div className="p-3 bg-white flex items-center justify-between border-t border-slate-100">
-              <span className="text-[11px] text-slate-500 font-medium">
+            <div className="p-3 bg-white dark:bg-slate-900 flex items-center justify-between border-t border-slate-100 dark:border-slate-800">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
                 Foto de identificação do item
               </span>
               <button
                 onClick={() => setPreviewImage(null)}
-                className="px-3.5 py-1.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                className="px-3.5 py-1.5 bg-slate-900 dark:bg-slate-800 hover:bg-black dark:hover:bg-slate-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
               >
                 Fechar
               </button>

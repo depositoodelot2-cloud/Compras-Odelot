@@ -379,16 +379,16 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-md rounded-t-[32px] sm:rounded-[32px] shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[95vh] animate-in slide-in-from-bottom-6 duration-200">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-200">
+      <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-t-[32px] sm:rounded-[32px] shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[95vh] animate-in slide-in-from-bottom-6 duration-200">
         {/* Top Header matching Screenshot */}
         <div className="px-6 pt-6 pb-2 flex items-center justify-between">
-          <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+          <h2 className="text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight">
             {isEditingExisting ? 'Editar Produto' : 'Novo Produto'}
           </h2>
           <button
             onClick={onClose}
-            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 flex items-center justify-center transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -398,11 +398,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         <div className="px-6 py-3 overflow-y-auto space-y-4.5 flex-1">
           {/* 1. PRIORIDADE matching Screenshot */}
           <div>
-            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-1.5">
+            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
               Prioridade
             </label>
 
-            <div className="bg-slate-100/90 p-1.5 rounded-2xl flex items-center gap-1">
+            <div className="bg-slate-100/90 dark:bg-slate-800 p-1.5 rounded-2xl flex items-center gap-1">
               {/* FIXO */}
               <button
                 type="button"
@@ -410,7 +410,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 className={`flex-1 py-2 px-1 rounded-xl text-xs font-black transition-all cursor-pointer text-center ${
                   prioridade === 'fixo'
                     ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                 }`}
               >
                 FIXO
@@ -423,7 +423,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 className={`flex-1 py-2 px-1 rounded-xl text-xs font-black transition-all cursor-pointer text-center ${
                   prioridade === 'novo'
                     ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                 }`}
               >
                 NOVO
@@ -436,7 +436,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 className={`flex-1 py-2 px-1 rounded-xl text-xs font-black transition-all cursor-pointer text-center truncate ${
                   prioridade === 'cotacao'
                     ? 'bg-amber-400 text-slate-950 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                 }`}
               >
                 COTAÇ...
@@ -449,7 +449,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 className={`flex-1 py-2 px-1 rounded-xl text-xs font-black transition-all cursor-pointer text-center ${
                   prioridade === 'urgente'
                     ? 'bg-rose-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                 }`}
               >
                 URGENTE
@@ -459,7 +459,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
           {/* QUEM ESTÁ ADICIONANDO matching Screenshot */}
           <div>
-            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-2">
+            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
               Quem está adicionando
             </label>
 
@@ -493,7 +493,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               <button
                 type="button"
                 onClick={onOpenNewUser}
-                className="w-10 h-10 rounded-full border-2 border-dashed border-slate-300 hover:border-blue-500 text-slate-400 hover:text-blue-600 flex items-center justify-center font-bold transition-all cursor-pointer shrink-0"
+                className="w-10 h-10 rounded-full border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-blue-500 text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 flex items-center justify-center font-bold transition-all cursor-pointer shrink-0"
                 title="Novo Colaborador"
               >
                 <Plus className="w-4 h-4" />
@@ -503,7 +503,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
           {/* 2. CÓDIGO DE BARRAS matching Screenshot */}
           <div>
-            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
               2. Código de Barras
             </label>
             <div className="relative flex items-center">
@@ -512,12 +512,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 value={codigoBarras}
                 onChange={(e) => setCodigoBarras(e.target.value)}
                 placeholder="Ex: 7891000100103"
-                className="w-full px-4 py-3 bg-slate-50/90 focus:bg-white rounded-2xl border border-slate-200 focus:border-blue-500 text-sm font-semibold text-slate-800 placeholder-slate-400 outline-hidden pr-11 transition-all"
+                className="w-full px-4 py-3 bg-slate-50/90 focus:bg-white dark:bg-slate-800 dark:focus:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 text-sm font-semibold text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 outline-hidden pr-11 transition-all"
               />
               <button
                 type="button"
                 onClick={handleScanBarcode}
-                className="absolute right-3.5 text-slate-400 hover:text-blue-600 transition-colors cursor-pointer"
+                className="absolute right-3.5 text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
                 title="Escanear Código de Barras"
               >
                 <ScanBarcode className="w-5 h-5" />
@@ -527,7 +527,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
           {/* 3. NOME DO PRODUTO matching Screenshot with blue border & icons */}
           <div className="relative">
-            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
               3. Nome do Produto <span className="text-rose-500">*</span>
             </label>
             <div className="relative flex items-center">
@@ -551,28 +551,28 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   }
                 }}
                 placeholder="Nome do produto ou código..."
-                className="w-full pl-4 pr-16 py-3.5 bg-white rounded-2xl border-2 border-blue-500 focus:ring-4 focus:ring-blue-100 text-sm font-bold text-slate-900 placeholder-slate-400 outline-hidden transition-all shadow-xs"
+                className="w-full pl-4 pr-16 py-3.5 bg-white dark:bg-slate-800 rounded-2xl border-2 border-blue-500 focus:ring-4 focus:ring-blue-100 dark:focus:ring-blue-900/40 text-sm font-bold text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 outline-hidden transition-all shadow-xs"
                 autoFocus
               />
 
               {/* Barcode & Search Icons inside right side of input matching Screenshot */}
-              <div className="absolute right-3.5 flex items-center gap-1.5 text-slate-400">
+              <div className="absolute right-3.5 flex items-center gap-1.5 text-slate-400 dark:text-slate-500">
                 <button
                   type="button"
                   onClick={handleScanBarcode}
-                  className="hover:text-blue-600 transition-colors cursor-pointer p-0.5"
+                  className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer p-0.5"
                   title="Escanear Código de Barras com a Câmera"
                 >
                   <BarcodeIcon className="w-4 h-4" />
                 </button>
-                <Search className="w-4 h-4 text-slate-400" />
+                <Search className="w-4 h-4 text-slate-400 dark:text-slate-500" />
               </div>
             </div>
 
             {/* Autocomplete suggestions dropdown matching card aesthetic */}
             {showCatalogSuggestions && suggestions.length > 0 && (
-              <div className="absolute left-0 right-0 top-full mt-1 bg-white rounded-2xl border border-blue-200 shadow-xl z-20 max-h-48 overflow-y-auto p-1.5 space-y-1">
-                <p className="text-[10px] font-bold uppercase text-slate-400 px-2 py-0.5">
+              <div className="absolute left-0 right-0 top-full mt-1 bg-white dark:bg-slate-900 rounded-2xl border border-blue-200 dark:border-slate-700 shadow-xl z-20 max-h-48 overflow-y-auto p-1.5 space-y-1">
+                <p className="text-[10px] font-bold uppercase text-slate-400 dark:text-slate-500 px-2 py-0.5">
                   Sugestões da Base de Produtos:
                 </p>
                 {suggestions.map((sug) => (
@@ -580,15 +580,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     key={sug.id}
                     type="button"
                     onClick={() => handleSelectSuggestion(sug)}
-                    className="w-full text-left p-2 hover:bg-blue-50/80 rounded-2xl border border-slate-100 hover:border-blue-200 text-xs flex items-center gap-2.5 transition-all cursor-pointer"
+                    className="w-full text-left p-2 hover:bg-blue-50/80 dark:hover:bg-blue-950/50 rounded-2xl border border-slate-100 dark:border-slate-800 hover:border-blue-200 dark:hover:border-blue-700 text-xs flex items-center gap-2.5 transition-all cursor-pointer"
                   >
-                    <div className="w-8 h-8 rounded-xl border border-dashed border-slate-300 flex items-center justify-center bg-slate-50 shrink-0 text-slate-400">
+                    <div className="w-8 h-8 rounded-xl border border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center bg-slate-50 dark:bg-slate-800 shrink-0 text-slate-400 dark:text-slate-500">
                       <Camera className="w-3.5 h-3.5" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <span className="font-bold text-slate-900 block truncate">{sug.nome}</span>
-                      <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
-                        <span className="font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.2 rounded">
+                      <span className="font-bold text-slate-900 dark:text-slate-100 block truncate">{sug.nome}</span>
+                      <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                        <span className="font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0.2 rounded">
                           {sug.marcaPadrao}
                         </span>
                         {sug.unidadePadrao && (
@@ -596,7 +596,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                         )}
                       </div>
                     </div>
-                    <span className="w-5 h-5 rounded-full border border-emerald-500 text-emerald-600 font-bold text-[10px] flex items-center justify-center shrink-0">
+                    <span className="w-5 h-5 rounded-full border border-emerald-500 text-emerald-600 dark:text-emerald-400 font-bold text-[10px] flex items-center justify-center shrink-0">
                       O
                     </span>
                   </button>
@@ -608,7 +608,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           {/* 4. QUANTIDADE matching Screenshot with unit selector and minus/plus */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+              <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 4. Quantidade
               </label>
 
@@ -617,25 +617,25 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 <select
                   value={unidade}
                   onChange={(e) => setUnidade(e.target.value)}
-                  className="appearance-none bg-transparent pr-5 text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer focus:outline-hidden"
+                  className="appearance-none bg-transparent pr-5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer focus:outline-hidden"
                 >
                   {COMMON_UNITS.map((u) => (
-                    <option key={u} value={u}>
+                    <option key={u} value={u} className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">
                       {u}
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-0 pointer-events-none" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute right-0 pointer-events-none" />
               </div>
             </div>
 
             {/* Stepper row: [ — ] [ 1 unidade ] [ + ] */}
-            <div className="bg-slate-50/90 rounded-2xl p-2 border border-slate-200 flex items-center justify-between">
+            <div className="bg-slate-50/90 dark:bg-slate-800 rounded-2xl p-2 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
               {/* Minus Button */}
               <button
                 type="button"
                 onClick={handleQuantityDecrement}
-                className="w-10 h-10 rounded-xl bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-900 border border-slate-200 flex items-center justify-center font-black text-lg transition-colors cursor-pointer shadow-2xs"
+                className="w-10 h-10 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700 flex items-center justify-center font-black text-lg transition-colors cursor-pointer shadow-2xs"
               >
                 <Minus className="w-4 h-4" />
               </button>
@@ -672,9 +672,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                       setQuantidade(isNaN(num) ? 0 : Math.max(0, num));
                     }
                   }}
-                  className="w-16 text-center text-2xl font-black text-blue-600 bg-transparent outline-hidden font-mono"
+                  className="w-16 text-center text-2xl font-black text-blue-600 dark:text-blue-400 bg-transparent outline-hidden font-mono"
                 />
-                <span className="text-xs font-bold text-slate-500">
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
                   {unidade.replace(/\(.*?\)/g, '').trim()}
                 </span>
               </div>
@@ -692,14 +692,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
           {/* 6. FOTO DO PRODUTO (Opcional) matching Screenshot */}
           <div>
-            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
-              6. Foto do Produto <span className="text-slate-400 font-normal">(Opcional)</span>
+            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
+              6. Foto do Produto <span className="text-slate-400 dark:text-slate-500 font-normal">(Opcional)</span>
             </label>
 
-            <div className="flex items-center justify-between p-2.5 bg-slate-50/90 rounded-2xl border border-slate-200">
+            <div className="flex items-center justify-between p-2.5 bg-slate-50/90 dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">
               <div className="flex items-center gap-3 min-w-0">
                 {fotoUrl ? (
-                  <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-slate-200 shrink-0">
+                  <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0">
                     <img
                       src={fotoUrl}
                       alt="Foto do produto"
@@ -726,11 +726,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     )}
                   </div>
                 ) : (
-                  <span className="text-xs font-semibold text-slate-400 pl-2 flex items-center gap-1.5">
+                  <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 pl-2 flex items-center gap-1.5">
                     {isProcessingPhoto ? (
                       <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                        <span className="text-blue-600">Comprimindo foto...</span>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+                        <span className="text-blue-600 dark:text-blue-400">Comprimindo foto...</span>
                       </>
                     ) : (
                       'Nenhuma foto'
@@ -738,7 +738,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   </span>
                 )}
                 {(isUploadingPhoto || (fotoUrl && isProcessingPhoto)) && (
-                  <span className="text-[11px] font-bold text-blue-600 flex items-center gap-1">
+                  <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1">
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                     <span>{isUploadingPhoto ? 'Enviando para nuvem...' : 'Comprimindo...'}</span>
                   </span>
@@ -782,7 +782,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   type="button"
                   disabled={isUploadingPhoto || isProcessingPhoto}
                   onClick={() => galleryInputRef.current?.click()}
-                  className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 text-slate-700 flex items-center justify-center transition-colors cursor-pointer shadow-2xs active:scale-95"
+                  className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200 flex items-center justify-center transition-colors cursor-pointer shadow-2xs active:scale-95"
                   title="Selecionar foto da galeria"
                 >
                   <ImageIcon className="w-4 h-4" />
@@ -791,9 +791,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             </div>
 
             {photoError && (
-              <div className="mt-2 p-2.5 bg-rose-50 border border-rose-200 rounded-xl space-y-2 text-xs text-rose-800">
+              <div className="mt-2 p-2.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 rounded-xl space-y-2 text-xs text-rose-800 dark:text-rose-200">
                 <div className="flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                   <span className="flex-1 leading-snug font-medium">{photoError}</span>
                 </div>
                 {pendingActionWithoutPhoto && (
@@ -816,8 +816,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           </div>
 
           {saveError && (
-            <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-xs text-rose-800">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div className="p-2.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 rounded-xl flex items-start gap-2 text-xs text-rose-800 dark:text-rose-200">
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
               <span className="flex-1 leading-snug font-semibold">{saveError}</span>
             </div>
           )}
@@ -853,7 +853,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   type="button"
                   disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
                   onClick={onClose}
-                  className="py-2.5 px-3 rounded-2xl bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-200 text-slate-600 font-bold text-xs flex items-center justify-center transition-all cursor-pointer"
+                  className="py-2.5 px-3 rounded-2xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs flex items-center justify-center transition-all cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -861,9 +861,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   type="button"
                   disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
                   onClick={() => handleSaveAction(true)}
-                  className="py-2.5 px-3 rounded-2xl bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                  className="py-2.5 px-3 rounded-2xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                 >
-                  <Database className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <Database className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                   <span>Salvar e Atualizar Base</span>
                 </button>
               </div>
@@ -892,12 +892,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   type="button"
                   disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
                   onClick={() => handleSaveAction(true, true)}
-                  className="py-3 px-3 rounded-2xl bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-200 text-slate-800 font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+                  className="py-3 px-3 rounded-2xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-2xs cursor-pointer"
                 >
                   {isSaving ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-slate-600" />
+                    <Loader2 className="w-4 h-4 animate-spin text-slate-600 dark:text-slate-300" />
                   ) : (
-                    <Database className="w-4 h-4 text-slate-600" />
+                    <Database className="w-4 h-4 text-slate-600 dark:text-slate-300" />
                   )}
                   <span>{isSaving ? 'Salvando...' : 'Salvar na Base'}</span>
                 </button>

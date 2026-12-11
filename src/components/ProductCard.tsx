@@ -129,27 +129,27 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       case 'cotacao':
         return {
           label: 'COTAÇÃO',
-          className: 'border border-amber-300 bg-amber-50/90 text-amber-800',
+          className: 'border border-amber-300 bg-amber-50/90 text-amber-800 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-300',
         };
       case 'fixo':
         return {
           label: 'FIXO',
-          className: 'border border-blue-300 bg-blue-50/90 text-blue-800',
+          className: 'border border-blue-300 bg-blue-50/90 text-blue-800 dark:border-blue-700/70 dark:bg-blue-950/60 dark:text-blue-300',
         };
       case 'novo':
         return {
           label: 'NOVO',
-          className: 'border border-emerald-300 bg-emerald-50/90 text-emerald-800',
+          className: 'border border-emerald-300 bg-emerald-50/90 text-emerald-800 dark:border-emerald-700/70 dark:bg-emerald-950/60 dark:text-emerald-300',
         };
       case 'urgente':
         return {
           label: 'URGENTE',
-          className: 'border border-rose-300 bg-rose-50/90 text-rose-800',
+          className: 'border border-rose-300 bg-rose-50/90 text-rose-800 dark:border-rose-700/70 dark:bg-rose-950/60 dark:text-rose-300',
         };
       default:
         return {
           label: 'COTAÇÃO',
-          className: 'border border-amber-300 bg-amber-50/90 text-amber-800',
+          className: 'border border-amber-300 bg-amber-50/90 text-amber-800 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-300',
         };
     }
   };
@@ -161,12 +161,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       ref={cardRef}
       data-product-index={index}
       data-product-id={product.id}
-      className={`w-full relative bg-white rounded-xl border transition-all py-2 px-3 sm:py-2.5 sm:px-3.5 flex items-center gap-2.5 sm:gap-3 shadow-2xs hover:shadow-xs ${
+      className={`w-full relative bg-white dark:bg-slate-900 rounded-xl border transition-all py-2 px-3 sm:py-2.5 sm:px-3.5 flex items-center gap-2.5 sm:gap-3 shadow-2xs hover:shadow-xs ${
         isPurchased
-          ? 'bg-slate-50/75 border-slate-200 opacity-80'
+          ? 'bg-slate-50/75 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 opacity-80'
           : isSelected
-          ? 'bg-emerald-50/35 border-emerald-500 ring-2 ring-emerald-500/70'
-          : 'border-slate-200/90 hover:border-blue-300'
+          ? 'bg-emerald-50/35 dark:bg-emerald-950/30 border-emerald-500 ring-2 ring-emerald-500/70'
+          : 'border-slate-200/90 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700'
       } ${isRangeAnchor ? 'ring-2 ring-blue-500 border-blue-500' : ''} ${
         showConfirmInline && !isSelected ? 'ring-2 ring-emerald-500/70 border-emerald-500' : ''
       } ${
@@ -175,7 +175,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     >
       {/* Numeração sequencial discreta no canto superior esquerdo */}
       <span
-        className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200/90 ring-2 ring-white text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
+        className="absolute -top-1.5 -left-1.5 z-10 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200/90 ring-2 ring-white dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700 dark:ring-slate-950 text-[9.5px] font-black tabular-nums leading-none flex items-center justify-center shadow-2xs pointer-events-none select-none"
         aria-hidden="true"
       >
         {index + 1}
@@ -214,7 +214,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           className={`w-6 h-6 sm:w-6.5 sm:h-6.5 rounded-lg border-2 flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
             isPurchased || isSelected || showConfirmInline
               ? 'bg-emerald-600 border-emerald-600 text-white shadow-2xs'
-              : 'border-slate-300 hover:border-emerald-500 hover:bg-emerald-50/50 bg-white text-transparent'
+              : 'border-slate-300 dark:border-slate-600 hover:border-emerald-500 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/50 bg-white dark:bg-slate-800 text-transparent'
           }`}
           title={
             isPurchased
@@ -259,10 +259,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             setIsPhotoZoomed(true);
           }
         }}
-        className={`w-10 h-10 sm:w-11 sm:h-11 rounded-lg border-2 border-dashed border-slate-300 flex flex-col items-center justify-center shrink-0 overflow-hidden relative group transition-colors ${
+        className={`w-10 h-10 sm:w-11 sm:h-11 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center justify-center shrink-0 overflow-hidden relative group transition-colors ${
           product.fotoUrl
-            ? 'cursor-zoom-in hover:border-blue-400 bg-slate-50'
-            : 'cursor-default bg-slate-50/50'
+            ? 'cursor-zoom-in hover:border-blue-400 bg-slate-50 dark:bg-slate-800'
+            : 'cursor-default bg-slate-50/50 dark:bg-slate-800/50'
         }`}
         title={
           product.fotoUrl
@@ -283,8 +283,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </>
         ) : (
           <>
-            <Camera className="w-4 h-4 text-slate-400 stroke-[1.8]" />
-            <span className="text-[9px] font-semibold text-slate-400 leading-none mt-0.5">
+            <Camera className="w-4 h-4 text-slate-400 dark:text-slate-500 stroke-[1.8]" />
+            <span className="text-[9px] font-semibold text-slate-400 dark:text-slate-500 leading-none mt-0.5">
               Foto
             </span>
           </>
@@ -296,7 +296,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         {/* Product Title */}
         <h3
           className={`font-bold text-xs sm:text-sm leading-tight tracking-tight truncate ${
-            isPurchased ? 'line-through text-slate-400' : 'text-slate-900'
+            isPurchased ? 'line-through text-slate-400 dark:text-slate-500' : 'text-slate-900 dark:text-slate-100'
           }`}
           title={product.nome}
         >
@@ -326,17 +326,17 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </span>
 
           {/* Quantity in Bold Blue */}
-          <span className="text-blue-600 font-extrabold text-xs sm:text-sm leading-none">
+          <span className="text-blue-600 dark:text-blue-400 font-extrabold text-xs sm:text-sm leading-none">
             {product.quantidade}
           </span>
 
           {/* Barcode numbers after quantity when present */}
           {product.codigoBarras && product.codigoBarras.trim() && (
             <span
-              className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 hover:bg-slate-200/80 px-1.5 py-0.5 rounded-md border border-slate-200/80 leading-none transition-colors"
+              className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 px-1.5 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700 leading-none transition-colors"
               title={`Código de Barras: ${product.codigoBarras}`}
             >
-              <ScanBarcode className="w-3 h-3 text-slate-400 shrink-0" />
+              <ScanBarcode className="w-3 h-3 text-slate-400 dark:text-slate-500 shrink-0" />
               <span>{product.codigoBarras}</span>
             </span>
           )}
@@ -348,7 +348,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         <button
           type="button"
           onClick={handleToggleMenu}
-          className="w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+          className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
           title="Opções do produto"
         >
           <MoreVertical className="w-4 h-4" />
@@ -357,7 +357,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         {/* Dropdown Action Menu */}
         {menuOpen && (
           <div
-            className={`absolute right-0 z-50 w-52 bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 animate-in fade-in zoom-in-95 duration-150 max-h-[min(320px,75vh)] overflow-y-auto ${
+            className={`absolute right-0 z-50 w-52 bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 py-1.5 animate-in fade-in zoom-in-95 duration-150 max-h-[min(320px,75vh)] overflow-y-auto ${
               openUpwards
                 ? 'bottom-full mb-1.5 origin-bottom-right'
                 : 'top-full mt-1.5 origin-top-right'
@@ -369,26 +369,26 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 setMenuOpen(false);
                 onEdit(product);
               }}
-              className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 flex items-center gap-2 transition-colors cursor-pointer"
+              className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:text-blue-700 dark:hover:text-blue-300 flex items-center gap-2 transition-colors cursor-pointer"
             >
-              <Edit3 className="w-3.5 h-3.5 text-blue-600" />
+              <Edit3 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
               <span>Editar Produto</span>
             </button>
 
             {product.observacao && (
-              <div className="px-3 py-1.5 border-t border-slate-100 text-[10px] text-slate-500 italic max-h-16 overflow-y-auto break-words">
+              <div className="px-3 py-1.5 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-500 dark:text-slate-400 italic max-h-16 overflow-y-auto break-words">
                 "{product.observacao}"
               </div>
             )}
 
             {product.criadoPor?.nome && (
-              <div className="px-3 py-1 border-t border-slate-100 text-[10px] text-slate-500 flex items-center gap-1">
-                <User className="w-3 h-3 text-slate-400" />
+              <div className="px-3 py-1 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                <User className="w-3 h-3 text-slate-400 dark:text-slate-500" />
                 <span>Por: {product.criadoPor.nome}</span>
               </div>
             )}
 
-            <div className="border-t border-slate-100 my-1"></div>
+            <div className="border-t border-slate-100 dark:border-slate-800 my-1"></div>
 
             <button
               type="button"
@@ -396,9 +396,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 setMenuOpen(false);
                 onDelete(product.id);
               }}
-              className="w-full px-3 py-1.5 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer"
+              className="w-full px-3 py-1.5 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 flex items-center gap-2 transition-colors cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+              <Trash2 className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
               <span>Excluir Produto</span>
             </button>
           </div>
@@ -431,20 +431,20 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
 }) => {
   return (
     <div className="px-4 py-12 text-center flex flex-col items-center justify-center">
-      <div className="w-16 h-16 rounded-3xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3 shadow-inner">
-        <Camera className="w-8 h-8 text-blue-500" />
+      <div className="w-16 h-16 rounded-3xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-3 shadow-inner">
+        <Camera className="w-8 h-8 text-blue-500 dark:text-blue-400" />
       </div>
-      <h3 className="text-base font-black text-slate-800">
+      <h3 className="text-base font-black text-slate-800 dark:text-slate-100">
         Nenhum produto nesta lista
       </h3>
-      <p className="text-xs text-slate-500 max-w-xs mt-1">
+      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mt-1">
         Adicione produtos com fotos, prioridade (Fixo, Novo, Cotação, Urgente) ou importe da base.
       </p>
 
       <div className="flex items-center gap-2 mt-4">
         <button
           onClick={onOpenCatalog}
-          className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+          className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
         >
           Base de Produtos
         </button>

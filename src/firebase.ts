@@ -8,6 +8,7 @@ import {
   deleteDoc,
   onSnapshot,
   getDocs,
+  getDocsFromServer,
   getDoc,
   enableIndexedDbPersistence,
   getDocFromServer,
@@ -1315,6 +1316,167 @@ export async function clearFullCache() {
       body: JSON.stringify({ target: 'all' }),
     });
   } catch {}
+}
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+function serializeFirestoreValue(value: any): any {
+  if (value === null || value === undefined) return value;
+  if (typeof value !== 'object') return value;
+  if (typeof value.toDate === 'function') {
+    try {
+      return value.toDate().toISOString();
+    } catch {
+      return String(value);
+    }
+  }
+  if (typeof value.latitude === 'number' && typeof value.longitude === 'number') {
+    return { latitude: value.latitude, longitude: value.longitude };
+  }
+  if (typeof value.path === 'string' && value.firestore) {
+    return value.path;
+  }
+  if (value instanceof Uint8Array) {
+    return Array.from(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => serializeFirestoreValue(item));
+  }
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v !== undefined) {
+      out[k] = serializeFirestoreValue(v);
+    }
+  }
+  return out;
+}
+
+export interface FirestoreBackupPayload {
+  exportedAt: string;
+  source: 'firestore';
+  projectId: string;
+  firestoreDatabaseId: string;
+  counts: {
+    catalog: number;
+  };
+  totalDocuments: number;
+  collections: {
+    catalog: Array<Record<string, any> & { id: string }>;
+  };
+}
+
+/**
+ * Lê exclusivamente a coleção 'catalog' no Firestore (somente leitura, sem gravar ou modificar dados)
+ * e retorna todos os documentos, campos e IDs dos produtos cadastrados na aba Catálogo.
+ */
+export async function exportFirestoreBackup(): Promise<FirestoreBackupPayload> {
+  if (isFirestoreQuotaExhausted) {
+    throw new Error(
+      'A cota diária gratuita do Firestore foi excedida. A leitura será restabelecida após a virada do ciclo (meia-noite no horário do Pacífico).'
+    );
+  }
+
+  const colName = 'catalog';
+  let catalogDocs: Array<Record<string, any> & { id: string }> = [];
+
+  try {
+    const snap = await getDocsFromServer(collection(db, colName));
+    catalogDocs = snap.docs
+      .map((docSnap) => {
+        const serialized = serializeFirestoreValue(docSnap.data()) || {};
+        return {
+          ...serialized,
+          id: docSnap.id,
+        };
+      })
+      .sort((a: any, b: any) =>
+        String(a?.nome || '')
+          .trim()
+          .localeCompare(String(b?.nome || '').trim(), 'pt-BR', {
+            sensitivity: 'base',
+            numeric: true,
+          })
+      );
+  } catch (err: any) {
+    const code = String(err?.code || '').toLowerCase();
+    const msg = String(err?.message || '').toLowerCase();
+    if (code === 'resource-exhausted' || msg.includes('quota')) {
+      markFirestoreQuotaExhausted();
+      throw new Error(
+        'Cota diária do Firestore excedida ao ler os produtos do Catálogo para backup. Tente novamente mais tarde.'
+      );
+    }
+    if (code === 'permission-denied' || msg.includes('insufficient permissions')) {
+      handleFirestoreError(err, OperationType.LIST, colName);
+    }
+    throw new Error(
+      `Não foi possível ler o Catálogo no Firestore: ${err?.message || 'Verifique sua conexão com a internet.'}`
+    );
+  }
+
+  return {
+    exportedAt: new Date().toISOString(),
+    source: 'firestore',
+    projectId: (firebaseConfig as any).projectId || '',
+    firestoreDatabaseId: firestoreDbId || '(default)',
+    counts: {
+      catalog: catalogDocs.length,
+    },
+    totalDocuments: catalogDocs.length,
+    collections: {
+      catalog: catalogDocs,
+    },
+  };
 }
 
 export { STORAGE_KEYS };
