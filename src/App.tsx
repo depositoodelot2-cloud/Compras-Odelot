@@ -582,6 +582,23 @@ export default function App() {
                 setLocal(STORAGE_KEYS.PRODUCTS, mergedProducts);
                 return mergedProducts;
               }
+              const serverPhotoMap = new Map<string, string>();
+              mergedProducts.forEach((sp: ProductItem) => {
+                if (sp.id && sp.fotoUrl) serverPhotoMap.set(sp.id, sp.fotoUrl);
+              });
+              let hydrated = false;
+              const next = prev.map((p) => {
+                if (!p.fotoUrl && serverPhotoMap.has(p.id)) {
+                  hydrated = true;
+                  return { ...p, fotoUrl: serverPhotoMap.get(p.id) };
+                }
+                return p;
+              });
+              if (hydrated) {
+                productsRef.current = next;
+                setLocal(STORAGE_KEYS.PRODUCTS, next);
+                return next;
+              }
               return prev;
             });
           }
@@ -612,6 +629,23 @@ export default function App() {
               if (prev.length === 0) {
                 setLocal(STORAGE_KEYS.CATALOG, serverDb.catalog);
                 return serverDb.catalog;
+              }
+              const serverPhotoMap = new Map<string, string>();
+              serverDb.catalog.forEach((sc: CatalogProduct) => {
+                if (sc.id && sc.fotoUrl) serverPhotoMap.set(sc.id, sc.fotoUrl);
+              });
+              let hydrated = false;
+              const next = prev.map((c) => {
+                if (!c.fotoUrl && serverPhotoMap.has(c.id)) {
+                  hydrated = true;
+                  return { ...c, fotoUrl: serverPhotoMap.get(c.id) };
+                }
+                return c;
+              });
+              if (hydrated) {
+                catalogRef.current = next;
+                setLocal(STORAGE_KEYS.CATALOG, next);
+                return next;
               }
               return prev;
             });
@@ -1507,7 +1541,7 @@ export default function App() {
       ? currentProducts.find((p) => p.id === productData.id)
       : undefined;
     const isEdit = !!existingProd;
-    const safeFotoUrl = isBlobImageUrl(productData.fotoUrl) ? '' : productData.fotoUrl;
+    const safeFotoUrl = isBlobImageUrl(productData.fotoUrl) ? '' : (productData.fotoUrl || '');
 
     const finalProduct: ProductItem = {
       id: productData.id || `prod-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -2448,7 +2482,7 @@ export default function App() {
   // Save/update item in permanent catalog
   const handleSaveToCatalog = async (item: Omit<CatalogProduct, 'id'> & { id?: string }) => {
     const existingCat = item.id ? catalogRef.current.find((c) => c.id === item.id) : undefined;
-    const safeFotoUrl = isBlobImageUrl(item.fotoUrl) ? '' : item.fotoUrl;
+    const safeFotoUrl = isBlobImageUrl(item.fotoUrl) ? '' : (item.fotoUrl || '');
 
     const catItem: CatalogProduct = {
       id: item.id || `cat-${Date.now()}`,

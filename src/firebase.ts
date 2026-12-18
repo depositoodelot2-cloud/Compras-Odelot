@@ -39,6 +39,7 @@ import {
 export { doc, getDoc, collection, setDoc, deleteDoc, onSnapshot, getDocs, query, where };
 import firebaseConfig from '../firebase-applet-config.json';
 import { PurchaseList, ProductItem, Supplier, SupplierQuote, UserProfile, CatalogProduct } from './types';
+import { blobToCompactDataUrl } from './utils/imageUtils';
 
 // Inicialização segura do Firebase
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
@@ -176,15 +177,64 @@ export function extractStoragePathFromUrl(urlOrPath?: string | null): string | n
   return null;
 }
 
-export function translateStorageError(err: any): string {
-  const code = String(err?.code || '').toLowerCase();
-  const msg = String(err?.message || '').toLowerCase();
+let storageBucketUnavailableUntil = 0;
 
-  if (code === 'storage/unauthorized' || code === 'permission-denied' || msg.includes('unauthorized') || msg.includes('403')) {
-    return 'Sem permissão para enviar ou acessar fotos no Firebase Storage. Entre com uma conta Firebase autorizada (Google ou E-mail/Senha) e confirme se as regras (storage.rules) estão publicadas.';
+function getStorageServerResponse(err: any): string {
+  return String(err?.serverResponse || err?.customData?.serverResponse || '');
+}
+
+export function isStorageBucketUnavailableError(err: any): boolean {
+  const code = String(err?.code || err?.originalCode || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  const serverResp = getStorageServerResponse(err).toLowerCase();
+
+  if (
+    code === 'storage/bucket-not-found' ||
+    code === 'storage/project-not-found' ||
+    code === 'storage/invalid-default-bucket'
+  ) {
+    return true;
   }
-  if (code === 'storage/unauthenticated') {
-    return 'Sessão Firebase não autenticada. Faça login com Google ou E-mail/Senha para enviar fotos.';
+
+  if (
+    serverResp.includes('"code": 404') ||
+    serverResp.includes('"code":404') ||
+    serverResp.includes('not found') ||
+    msg.includes('bucket') ||
+    msg.includes('404')
+  ) {
+    return true;
+  }
+
+  if (code === 'storage/unknown') {
+    return true;
+  }
+
+  return false;
+}
+
+export function isStoragePermissionError(err: any): boolean {
+  const code = String(err?.code || err?.originalCode || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === 'storage/unauthorized' ||
+    code === 'storage/unauthenticated' ||
+    code === 'permission-denied' ||
+    msg.includes('unauthorized') ||
+    msg.includes('403')
+  );
+}
+
+export function translateStorageError(err: any): string {
+  const code = String(err?.code || err?.originalCode || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  const bucket = (firebaseConfig as any).storageBucket || '';
+
+  if (isStorageBucketUnavailableError(err)) {
+    return `O bucket do Firebase Storage (${bucket || 'não configurado'}) não está ativado ou não foi encontrado no projeto Firebase. Ative o Storage no Firebase Console para armazenar fotos na nuvem.`;
+  }
+  if (isStoragePermissionError(err)) {
+    return 'Sem permissão para enviar ou acessar fotos no Firebase Storage. Entre com uma conta Firebase autorizada (Google ou E-mail/Senha) e confirme se as regras (storage.rules) estão publicadas.';
   }
   if (code === 'storage/quota-exceeded') {
     return 'Cota de armazenamento do Firebase Storage excedida.';
@@ -201,22 +251,85 @@ export function translateStorageError(err: any): string {
   return err?.message || 'Erro ao enviar a foto para o Firebase Storage. Tente novamente.';
 }
 
+function normalizeStoragePathForBlob(storagePath: string, blob: Blob): string {
+  if (blob.type === 'image/jpeg' && storagePath.endsWith('.webp')) {
+    return `${storagePath.slice(0, -5)}.jpg`;
+  }
+  return storagePath;
+}
+
 export async function uploadImageBlobToStorage(storagePath: string, blob: Blob): Promise<string> {
   if (blob.size > 2 * 1024 * 1024) {
     throw new Error('A imagem excede o limite máximo de 2 MB permitido pelo Storage.');
   }
+  const finalPath = normalizeStoragePathForBlob(storagePath, blob);
   try {
-    const storageRef = ref(storage, storagePath);
+    const storageRef = ref(storage, finalPath);
     await uploadBytes(storageRef, blob, {
       contentType: blob.type || 'image/webp',
       cacheControl: 'public,max-age=31536000',
     });
+    storageBucketUnavailableUntil = 0;
     return await getDownloadURL(storageRef);
   } catch (err: any) {
-    const friendly = new Error(translateStorageError(err));
-    (friendly as any).code = err?.code;
+    if (isStorageBucketUnavailableError(err)) {
+      storageBucketUnavailableUntil = Date.now() + 5 * 60 * 1000;
+    }
+    const friendly = new Error(translateStorageError(err)) as any;
+    friendly.code = err?.code;
+    friendly.originalCode = err?.code;
+    friendly.serverResponse = getStorageServerResponse(err);
     throw friendly;
   }
+}
+
+export interface UploadImageResult {
+  url: string;
+  usedFallback: boolean;
+  reason?: 'bucket-missing' | 'auth' | 'other';
+}
+
+/**
+ * Tenta enviar a imagem para o Firebase Storage. Se o bucket ainda não estiver
+ * ativado (404 / storage/unknown) ou sem permissão publicada, salva uma versão
+ * compacta otimizada para que o usuário não perca a foto ao salvar o produto.
+ */
+export async function uploadImageWithFallback(
+  storagePath: string,
+  blob: Blob
+): Promise<UploadImageResult> {
+  if (blob.size > 2 * 1024 * 1024) {
+    throw new Error('A imagem excede o limite máximo de 2 MB permitido.');
+  }
+
+  const skipRemoteTry = Date.now() < storageBucketUnavailableUntil;
+  if (!skipRemoteTry) {
+    try {
+      const uploadResult = await raceWithTimeout(uploadImageBlobToStorage(storagePath, blob), 8000);
+      if (uploadResult !== 'timeout') {
+        return { url: uploadResult, usedFallback: false };
+      }
+      console.warn('[Storage] Tempo limite ao enviar para Firebase Storage; aplicando fallback local.');
+    } catch (err: any) {
+      if (isStorageBucketUnavailableError(err)) {
+        storageBucketUnavailableUntil = Date.now() + 5 * 60 * 1000;
+        console.warn('[Storage] Bucket indisponível (404/storage/unknown). Salvando imagem compacta via fallback.');
+        const dataUrl = await blobToCompactDataUrl(blob);
+        return { url: dataUrl, usedFallback: true, reason: 'bucket-missing' };
+      }
+      if (isStoragePermissionError(err)) {
+        console.warn('[Storage] Permissão pendente no Firebase Storage. Salvando imagem compacta via fallback.');
+        const dataUrl = await blobToCompactDataUrl(blob);
+        return { url: dataUrl, usedFallback: true, reason: 'auth' };
+      }
+      console.warn('[Storage] Falha ao enviar para Firebase Storage; salvando imagem compacta via fallback:', err?.message || err);
+      const dataUrl = await blobToCompactDataUrl(blob);
+      return { url: dataUrl, usedFallback: true, reason: 'other' };
+    }
+  }
+
+  const dataUrl = await blobToCompactDataUrl(blob);
+  return { url: dataUrl, usedFallback: true, reason: skipRemoteTry ? 'bucket-missing' : 'other' };
 }
 
 export async function deleteImageFromStorage(urlOrPath?: string | null): Promise<void> {
@@ -694,40 +807,53 @@ export function subscribeToProducts(
           >
         >(STORAGE_KEYS.MANUAL_WINNERS, {});
 
+        const currentMemoryProducts = (inMemoryCollections[STORAGE_KEYS.PRODUCTS] || []) as ProductItem[];
+        const memPhotoById = new Map<string, string>();
+        currentMemoryProducts.forEach((p) => {
+          if (p && p.id && p.fotoUrl && isBase64ImageUrl(p.fotoUrl)) {
+            memPhotoById.set(p.id, p.fotoUrl);
+          }
+        });
+
         const rawRemoteProducts = snapshot.docs.map((docSnap) => {
           const data = docSnap.data() as ProductItem;
           const manual = manualWinnersMap[docSnap.id];
+          const preservedFoto =
+            !data.fotoUrl && memPhotoById.has(docSnap.id)
+              ? memPhotoById.get(docSnap.id)
+              : data.fotoUrl;
+          const baseProduct = preservedFoto !== data.fotoUrl ? { ...data, fotoUrl: preservedFoto } : data;
           if (manual && manual.isManualSelection) {
             const allocations =
               Array.isArray(manual.allocations) && manual.allocations.length > 0
                 ? manual.allocations
-                : Array.isArray(data.fornecedoresSelecionados) && data.fornecedoresSelecionados.length > 0
-                ? data.fornecedoresSelecionados
+                : Array.isArray(baseProduct.fornecedoresSelecionados) && baseProduct.fornecedoresSelecionados.length > 0
+                ? baseProduct.fornecedoresSelecionados
                 : [
                     {
                       supplierId: manual.supplierId,
-                      supplierName: manual.supplierName || data.fornecedorEscolhidoNome || '',
-                      price: manual.price ?? data.manualSelectionPrice,
-                      quantidadeCompra: data.quantidadePedido,
-                      escolhidoEm: manual.timestamp || data.manualSelectionTimestamp,
-                      escolhidoPor: manual.user || data.manualSelectionUser,
+                      supplierName: manual.supplierName || baseProduct.fornecedorEscolhidoNome || '',
+                      price: manual.price ?? baseProduct.manualSelectionPrice,
+                      quantidadeCompra: baseProduct.quantidadePedido,
+                      escolhidoEm: manual.timestamp || baseProduct.manualSelectionTimestamp,
+                      escolhidoPor: manual.user || baseProduct.manualSelectionUser,
                     },
                   ];
             return {
-              ...data,
+              ...baseProduct,
               id: docSnap.id,
               fornecedorEscolhidoId: manual.supplierId,
-              fornecedorEscolhidoNome: manual.supplierName || data.fornecedorEscolhidoNome || '',
+              fornecedorEscolhidoNome: manual.supplierName || baseProduct.fornecedorEscolhidoNome || '',
               isManualSelection: true,
-              manualSelectionPrice: manual.price ?? data.manualSelectionPrice,
-              manualSelectionTimestamp: manual.timestamp || data.manualSelectionTimestamp,
-              manualSelectionUser: manual.user || data.manualSelectionUser,
+              manualSelectionPrice: manual.price ?? baseProduct.manualSelectionPrice,
+              manualSelectionTimestamp: manual.timestamp || baseProduct.manualSelectionTimestamp,
+              manualSelectionUser: manual.user || baseProduct.manualSelectionUser,
               fornecedoresSelecionados: allocations,
             };
           }
           if (manual && manual.isManualSelection === false) {
             return {
-              ...data,
+              ...baseProduct,
               id: docSnap.id,
               fornecedorEscolhidoId: '',
               fornecedorEscolhidoNome: '',
@@ -736,7 +862,7 @@ export function subscribeToProducts(
             };
           }
           return {
-            ...data,
+            ...baseProduct,
             id: docSnap.id,
           };
         }) as ProductItem[];
@@ -837,10 +963,30 @@ export function subscribeToCollection<T extends { id: string }>(
     unsubscribeFirestore = onSnapshot(
       colRef,
       (snapshot) => {
-        const rawRemoteData = snapshot.docs.map((docSnap) => ({
-          id: docSnap.id,
-          ...docSnap.data(),
-        })) as T[];
+        const currentMemoryItems = (inMemoryCollections[storageKey] || []) as any[];
+        const memPhotoById = new Map<string, string>();
+        if (collectionName === 'catalog' || collectionName === 'products') {
+          currentMemoryItems.forEach((it) => {
+            if (it && it.id && it.fotoUrl && isBase64ImageUrl(it.fotoUrl)) {
+              memPhotoById.set(it.id, it.fotoUrl);
+            }
+          });
+        }
+
+        const rawRemoteData = snapshot.docs.map((docSnap) => {
+          const data = docSnap.data() as any;
+          if ((collectionName === 'catalog' || collectionName === 'products') && !data.fotoUrl && memPhotoById.has(docSnap.id)) {
+            return {
+              id: docSnap.id,
+              ...data,
+              fotoUrl: memPhotoById.get(docSnap.id),
+            };
+          }
+          return {
+            id: docSnap.id,
+            ...data,
+          };
+        }) as T[];
 
         const remoteData = mergePendingWithRemote<T>(
           collectionName,

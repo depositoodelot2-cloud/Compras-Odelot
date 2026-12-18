@@ -131,3 +131,81 @@ export async function compressImage(
   const result = await compressImageToBlob(source, maxWidth, maxHeight, quality);
   return result.previewUrl;
 }
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string' && reader.result.startsWith('data:')) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Falha ao converter a imagem para data URL.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Erro ao ler os dados da imagem.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function blobToCompactDataUrl(
+  blob: Blob,
+  maxDimension = 500,
+  initialQuality = 0.65,
+  maxDataUrlLength = 120 * 1024
+): Promise<string> {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const imageEl = new Image();
+      imageEl.onload = () => resolve(imageEl);
+      imageEl.onerror = () => reject(new Error('Não foi possível processar a imagem para salvamento.'));
+      imageEl.src = objectUrl;
+    });
+
+    const attempts = [
+      { dim: maxDimension, quality: initialQuality },
+      { dim: Math.min(maxDimension, 420), quality: 0.5 },
+      { dim: Math.min(maxDimension, 360), quality: 0.38 },
+      { dim: Math.min(maxDimension, 300), quality: 0.28 },
+    ];
+
+    let lastDataUrl = '';
+    for (const attempt of attempts) {
+      let width = img.naturalWidth || img.width || attempt.dim;
+      let height = img.naturalHeight || img.height || attempt.dim;
+
+      if (width >= height) {
+        if (width > attempt.dim) {
+          height = Math.max(1, Math.round((height * attempt.dim) / width));
+          width = attempt.dim;
+        }
+      } else {
+        if (height > attempt.dim) {
+          width = Math.max(1, Math.round((width * attempt.dim) / height));
+          height = attempt.dim;
+        }
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Contexto gráfico indisponível para comprimir a imagem.');
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+
+      const encoded = await canvasToBlobWithFallback(canvas, attempt.quality);
+      lastDataUrl = await blobToDataUrl(encoded.blob);
+      if (lastDataUrl.length <= maxDataUrlLength) {
+        return lastDataUrl;
+      }
+    }
+
+    return lastDataUrl;
+  } finally {
+    try {
+      URL.revokeObjectURL(objectUrl);
+    } catch {}
+  }
+}

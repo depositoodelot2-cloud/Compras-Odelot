@@ -22,7 +22,7 @@ import { CameraModal } from './CameraModal';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { compressImageToBlob } from '../utils/imageUtils';
 import {
-  uploadImageBlobToStorage,
+  uploadImageWithFallback,
   translateStorageError,
   isBlobImageUrl,
 } from '../firebase';
@@ -279,6 +279,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     setSaveError(null);
     setPendingActionWithoutPhoto(null);
 
+    let blobToPassOnSave: Blob | null = activeBlobToSave;
+
     if (activeBlobToSave) {
       setIsUploadingPhoto(true);
       try {
@@ -287,7 +289,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             (c) => c.nome.toLowerCase() === capitalizeWords(nome.trim()).toLowerCase()
           );
           const catId = existingCatalogItem?.id || `cat-${Date.now()}`;
-          finalFotoUrl = await uploadImageBlobToStorage(`catalogo/${catId}.webp`, activeBlobToSave);
+          const uploadResult = await uploadImageWithFallback(`catalogo/${catId}.webp`, activeBlobToSave);
+          finalFotoUrl = uploadResult.url;
+          blobToPassOnSave = uploadResult.usedFallback ? null : activeBlobToSave;
           if (onSaveToCatalog) {
             await onSaveToCatalog({
               id: catId,
@@ -307,7 +311,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           return;
         }
 
-        finalFotoUrl = await uploadImageBlobToStorage(`produtos/${prodId}.webp`, activeBlobToSave);
+        const uploadResult = await uploadImageWithFallback(`produtos/${prodId}.webp`, activeBlobToSave);
+        finalFotoUrl = uploadResult.url;
+        blobToPassOnSave = uploadResult.usedFallback ? null : activeBlobToSave;
       } catch (err: any) {
         setPhotoError(translateStorageError(err));
         setPendingActionWithoutPhoto({ saveToCatalog, onlyCatalog });
@@ -331,7 +337,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           fabricaSugerida: activeList?.fabrica || 'Geral',
           prioridadePadrao: prioridade,
           codigoBarras: codigoBarras.trim() || undefined,
-          fotoUrl: isBlobImageUrl(finalFotoUrl) ? '' : (finalFotoUrl || undefined),
+          fotoUrl: isBlobImageUrl(finalFotoUrl) ? '' : (finalFotoUrl || ''),
         });
         revokePreviewUrl();
         setPendingPhotoBlob(null);
@@ -341,7 +347,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
       const parsedQtd = typeof quantidade === 'number' ? quantidade : parseFloat(String(quantidade));
       const finalQtd = isNaN(parsedQtd) || parsedQtd < 0 ? 0 : parsedQtd;
-      const safeFotoUrl = isBlobImageUrl(finalFotoUrl) ? '' : (finalFotoUrl || undefined);
+      const safeFotoUrl = isBlobImageUrl(finalFotoUrl) ? '' : (finalFotoUrl || '');
 
       await onSave(
         {
@@ -365,7 +371,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           fornecedorEscolhidoId: productToEdit?.fornecedorEscolhidoId,
         },
         saveToCatalog,
-        activeBlobToSave
+        blobToPassOnSave
       );
 
       revokePreviewUrl();

@@ -46,6 +46,9 @@ import {
   syncAllLocalToFirestore,
   exportFirestoreBackup,
   uploadImageBlobToStorage,
+  uploadImageWithFallback,
+  isStorageBucketUnavailableError,
+  isStoragePermissionError,
   translateStorageError,
   isBase64ImageUrl,
   isBlobImageUrl,
@@ -310,8 +313,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
         migratedProducts++;
       } catch (err: any) {
         failedCount++;
-        const code = String(err?.code || '').toLowerCase();
-        if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
+        if (isStorageBucketUnavailableError(err) || isStoragePermissionError(err)) {
           fatalError = translateStorageError(err);
           break;
         }
@@ -349,8 +351,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           migratedCatalog++;
         } catch (err: any) {
           failedCount++;
-          const code = String(err?.code || '').toLowerCase();
-          if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
+          if (isStorageBucketUnavailableError(err) || isStoragePermissionError(err)) {
             fatalError = translateStorageError(err);
             break;
           }
@@ -777,7 +778,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     if (catalogPendingPhotoBlob) {
       setIsUploadingCatalogPhoto(true);
       try {
-        finalFotoUrl = await uploadImageBlobToStorage(`catalogo/${itemId}.webp`, catalogPendingPhotoBlob);
+        const uploadResult = await uploadImageWithFallback(`catalogo/${itemId}.webp`, catalogPendingPhotoBlob);
+        finalFotoUrl = uploadResult.url;
       } catch (err: any) {
         setCatalogPhotoError(translateStorageError(err));
         setIsUploadingCatalogPhoto(false);
