@@ -17,6 +17,7 @@ interface BatchSelectionBarProps {
   visibleCount: number;
   isRangeMode: boolean;
   hasRangeAnchor: boolean;
+  targetSublistName?: string | null;
   onToggleRangeMode: () => void;
   onInvertSelection: () => void;
   onRequestRemove: () => void;
@@ -28,6 +29,7 @@ export const BatchSelectionBar: React.FC<BatchSelectionBarProps> = ({
   visibleCount,
   isRangeMode,
   hasRangeAnchor,
+  targetSublistName,
   onToggleRangeMode,
   onInvertSelection,
   onRequestRemove,
@@ -116,7 +118,11 @@ export const BatchSelectionBar: React.FC<BatchSelectionBarProps> = ({
             className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-95 disabled:opacity-45 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
           >
             <Trash2 className="w-4 h-4 shrink-0" />
-            <span className="truncate">Remover selecionados</span>
+            <span className="truncate">
+              {targetSublistName
+                ? `Excluir selecionados da sublista`
+                : 'Remover selecionados'}
+            </span>
           </button>
         </div>
       </div>
@@ -128,6 +134,7 @@ interface BatchRemoveConfirmModalProps {
   isOpen: boolean;
   selectedCount: number;
   remainingCount: number;
+  targetSublistName?: string | null;
   onConfirmRemove: () => void;
   onConfirmMoveToPurchased: () => void;
   onCancel: () => void;
@@ -137,11 +144,14 @@ export const BatchRemoveConfirmModal: React.FC<BatchRemoveConfirmModalProps> = (
   isOpen,
   selectedCount,
   remainingCount,
+  targetSublistName,
   onConfirmRemove,
   onConfirmMoveToPurchased,
   onCancel,
 }) => {
   if (!isOpen) return null;
+
+  const isSublist = Boolean(targetSublistName);
 
   return (
     <div className="fixed inset-0 z-[60] bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
@@ -152,14 +162,29 @@ export const BatchRemoveConfirmModal: React.FC<BatchRemoveConfirmModalProps> = (
           </div>
           <div className="min-w-0 flex-1">
             <h3 className="text-base font-black text-slate-900 dark:text-slate-100 leading-snug">
-              Remover {selectedCount} {selectedCount === 1 ? 'item' : 'itens'} da lista?
+              {isSublist
+                ? `Excluir ${selectedCount} ${selectedCount === 1 ? 'item' : 'itens'} da sublista?`
+                : `Remover ${selectedCount} ${selectedCount === 1 ? 'item' : 'itens'} da lista?`}
             </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-              {remainingCount === 0
-                ? 'Nenhum item restará pendente nesta lista para cotação.'
-                : remainingCount === 1
-                ? 'O 1 item restante continuará para cotação.'
-                : `Os ${remainingCount} itens restantes continuarão para cotação.`}
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed break-words">
+              {isSublist ? (
+                <>
+                  Os itens selecionados serão excluídos apenas da sublista{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">"{targetSublistName}"</strong>.{' '}
+                  {remainingCount === 0
+                    ? 'A sublista ficará vazia.'
+                    : remainingCount === 1
+                    ? '1 item continuará na sublista.'
+                    : `${remainingCount} itens continuarão na sublista.`}{' '}
+                  A lista principal e o catálogo não serão alterados.
+                </>
+              ) : remainingCount === 0 ? (
+                'Nenhum item restará pendente nesta lista para cotação.'
+              ) : remainingCount === 1 ? (
+                'O 1 item restante continuará para cotação.'
+              ) : (
+                `Os ${remainingCount} itens restantes continuarão para cotação.`
+              )}
             </p>
           </div>
         </div>
@@ -171,17 +196,19 @@ export const BatchRemoveConfirmModal: React.FC<BatchRemoveConfirmModalProps> = (
             className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-98 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
           >
             <Trash2 className="w-4 h-4" />
-            <span>Sim, remover da lista</span>
+            <span>{isSublist ? 'Sim, excluir da sublista' : 'Sim, remover da lista'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onConfirmMoveToPurchased}
-            className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800/70 active:scale-98 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
-          >
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Mover para Comprado (Histórico + Catálogo)</span>
-          </button>
+          {!isSublist && (
+            <button
+              type="button"
+              onClick={onConfirmMoveToPurchased}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800/70 active:scale-98 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+            >
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span>Mover para Comprado (Histórico + Catálogo)</span>
+            </button>
+          )}
 
           <button
             type="button"

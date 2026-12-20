@@ -25,6 +25,8 @@ import {
   Check,
   RefreshCw,
   Loader2,
+  Layers,
+  CheckSquare,
 } from 'lucide-react';
 import {
   PurchaseList,
@@ -34,7 +36,9 @@ import {
   QuoteItemResponse,
   UserProfile,
   CatalogProduct,
+  SublistRecord,
 } from '../types';
+import { getDaysRemaining } from '../services/sublistsService';
 import {
   formatCurrency,
   formatBRLInput,
@@ -58,6 +62,12 @@ interface QuotesViewProps {
   activeListId: string;
   onSelectList: (id: string) => void;
   onManageLists: () => void;
+  sublists?: SublistRecord[];
+  activeSublistId?: string | null;
+  onSelectSublist?: (sublistId: string | null) => void;
+  onOpenSublists?: () => void;
+  sublistProducts?: ProductItem[] | null;
+  isLoadingSublist?: boolean;
   products: ProductItem[];
   suppliers: Supplier[];
   quotes: SupplierQuote[];
@@ -111,6 +121,12 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   activeListId,
   onSelectList,
   onManageLists,
+  sublists = [],
+  activeSublistId = null,
+  onSelectSublist,
+  onOpenSublists,
+  sublistProducts = null,
+  isLoadingSublist = false,
   products,
   suppliers,
   quotes,
@@ -203,9 +219,36 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   }, [onRefreshQuotes]);
 
   const activeList = lists.find((l) => l.id === activeListId) || lists[0] || DEFAULT_EMPTY_LIST;
+  const activeSublist = useMemo(() => {
+    if (!activeSublistId) return null;
+    return sublists.find((s) => s.id === activeSublistId) || null;
+  }, [activeSublistId, sublists]);
+
+  const [isSublistDropdownOpen, setIsSublistDropdownOpen] = useState(false);
+  const sublistDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isSublistDropdownOpen) return;
+    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
+      if (
+        sublistDropdownRef.current &&
+        !sublistDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsSublistDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+    };
+  }, [isSublistDropdownOpen]);
+
   const listProducts = useMemo(() => {
+    if (activeSublistId && sublistProducts !== null) return sublistProducts;
     return getPendingListProducts(products, activeList?.id);
-  }, [products, activeList?.id]);
+  }, [activeSublistId, sublistProducts, products, activeList?.id]);
 
   // Suppliers enabled for this factory/list (configured when creating/editing the list)
   const enabledSuppliers = useMemo(() => {
@@ -514,9 +557,10 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     };
   }, []);
 
-  // Sync state when supplier or list changes (or when quote is first loaded from database)
+  // Sync state when supplier, list, or sublista changes (or when quote is first loaded from database)
   React.useEffect(() => {
-    const key = `${activeList.id}_${activeSupplier?.id || ''}`;
+    if (activeSublistId && isLoadingSublist) return;
+    const key = `${activeList.id}_${activeSublistId || 'principal'}_${activeSupplier?.id || ''}`;
     const quoteId = existingQuote?.id || null;
     const isNewContext = lastLoadedQuoteKeyRef.current !== key;
     const isInitialQuoteLoad = !lastLoadedQuoteIdRef.current && !!quoteId;
@@ -566,12 +610,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         setObservacoesGerais('');
       }
     }
-  }, [existingQuote, activeSupplier?.id, activeList.id, listProducts]);
+  }, [existingQuote, activeSupplier?.id, activeList.id, activeSublistId, isLoadingSublist, listProducts]);
 
   const triggerAutoSave = useCallback(
     (itemsToSave: Record<string, QuoteItemResponse>) => {
       if (!activeSupplier || !activeList?.id) return;
       const currentProductIds = new Set(listProducts.map((p) => p.id));
+      if (activeSublistId && currentProductIds.size === 0) return;
       const activeListQuoteItems: Record<string, QuoteItemResponse> = {};
       for (const [k, v] of Object.entries(itemsToSave)) {
         if (currentProductIds.size === 0 || currentProductIds.has(k)) {
@@ -599,6 +644,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     [
       activeSupplier,
       activeList.id,
+      activeSublistId,
       listProducts,
       existingQuote,
       prazoEntrega,
@@ -1293,7 +1339,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         {subTab === 'cotar' && (
           <>
             {/* Card 1: LISTA DE COMPRAS ATIVA matching Screenshot 3 */}
-            <div className="p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-2xs transition-colors">
+            <div className="relative z-20 p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-2xs transition-colors">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400"></span>
@@ -1331,6 +1377,144 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 </select>
                 <ChevronDown className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
+
+              {/* Sublista Dropdown */}
+              {(onSelectSublist || onOpenSublists) && (
+                <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      Sublista:
+                    </span>
+                    {onOpenSublists && (
+                      <button
+                        type="button"
+                        onClick={onOpenSublists}
+                        className="px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        Gerenciar Sublistas
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="relative" ref={sublistDropdownRef}>
+                    <button
+                      type="button"
+                      onClick={() => setIsSublistDropdownOpen((prev) => !prev)}
+                      className={`w-full p-3 rounded-2xl border text-sm font-bold flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                        activeSublist
+                          ? 'bg-indigo-50/90 dark:bg-indigo-950/60 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/60 border-indigo-300 dark:border-indigo-700 text-indigo-900 dark:text-indigo-100'
+                          : 'bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        {activeSublist ? (
+                          <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        ) : (
+                          <CheckSquare className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {activeSublist
+                            ? activeSublist.nome
+                            : `Lista principal (${activeList?.fabrica || 'Atual'})`}
+                        </span>
+                        {activeSublist ? (
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black shrink-0">
+                            {listProducts.length} {listProducts.length === 1 ? 'item' : 'itens'}
+                          </span>
+                        ) : sublists.length > 0 ? (
+                          <span className="px-1.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/80 text-indigo-700 dark:text-indigo-300 text-[10px] font-black shrink-0">
+                            {sublists.length} {sublists.length === 1 ? 'sublista' : 'sublistas'}
+                          </span>
+                        ) : null}
+                      </div>
+                      <ChevronDown
+                        className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                          isSublistDropdownOpen ? 'rotate-180' : ''
+                        } ${activeSublist ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400 dark:text-slate-500'}`}
+                      />
+                    </button>
+
+                    {isSublistDropdownOpen && (
+                      <div className="absolute left-0 right-0 mt-1.5 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+                        <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                            Cotar produtos de
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 truncate max-w-[140px]">
+                            {activeList?.fabrica || ''}
+                          </span>
+                        </div>
+
+                        <div className="p-1 space-y-0.5 max-h-64 overflow-y-auto">
+                          {sublists.length === 0 ? (
+                            <div className="px-3 py-3 text-center text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                              Nenhuma sublista salva ainda.
+                            </div>
+                          ) : (
+                            sublists.map((sub) => {
+                              const isSelected = activeSublistId === sub.id;
+                              const daysLeft = getDaysRemaining(sub.expiresAtIso);
+                              return (
+                                <button
+                                  key={sub.id}
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectSublist?.(sub.id);
+                                    setIsSublistDropdownOpen(false);
+                                  }}
+                                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-indigo-50 text-indigo-900 dark:bg-indigo-950/70 dark:text-indigo-200 font-bold'
+                                      : 'hover:bg-slate-50 text-slate-700 dark:hover:bg-slate-800 dark:text-slate-200'
+                                  }`}
+                                >
+                                  <div
+                                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                                      isSelected
+                                        ? 'bg-indigo-600 text-white'
+                                        : 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-400'
+                                    }`}
+                                  >
+                                    <Layers className="w-3.5 h-3.5" />
+                                  </div>
+                                  <div className="flex-1 min-w-0">
+                                    <div className="text-xs font-bold leading-tight truncate">
+                                      {sub.nome}
+                                    </div>
+                                    <div className="text-[10px] text-slate-400 dark:text-slate-500 leading-tight">
+                                      {sub.itemCount} produto{sub.itemCount === 1 ? '' : 's'} · {daysLeft}d restante{daysLeft === 1 ? '' : 's'}
+                                    </div>
+                                  </div>
+                                  {isSelected && (
+                                    <Check className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+
+                        {onOpenSublists && (
+                          <div className="px-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsSublistDropdownOpen(false);
+                                onOpenSublists();
+                              }}
+                              className="w-full py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                            >
+                              <Layers className="w-3.5 h-3.5" />
+                              <span>Gerenciar / Nova sublista</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Card 2: VOCÊ ESTÁ COTANDO COMO: matching Screenshot 3 */}
@@ -1579,13 +1763,22 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
             <div className="space-y-3">
               <div className="flex items-center justify-between px-1">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  Produtos da Lista ({listProducts.length} itens)
+                  {activeSublist
+                    ? `Produtos da Sublista: ${activeSublist.nome} (${listProducts.length} itens)`
+                    : `Produtos da Lista (${listProducts.length} itens)`}
                 </span>
               </div>
 
-              {listProducts.length === 0 ? (
+              {activeSublist && isLoadingSublist ? (
+                <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-xs flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400" />
+                  <span>Carregando produtos da sublista...</span>
+                </div>
+              ) : listProducts.length === 0 ? (
                 <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 text-xs">
-                  Nenhum produto cadastrado na lista {activeList.nome}. Volte para a aba LISTA para cadastrar produtos.
+                  {activeSublist
+                    ? `Nenhum produto cadastrado na sublista ${activeSublist.nome}. Volte para a aba LISTA para adicionar produtos.`
+                    : `Nenhum produto cadastrado na lista ${activeList.nome}. Volte para a aba LISTA para cadastrar produtos.`}
                 </div>
               ) : (
                 listProducts.map((p, idx) => {
@@ -2270,8 +2463,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         {/* SUBTAB 3: LISTAS DE PEDIDOS POR FORNECEDOR (CONFORME IMAGEM) */}
         {subTab === 'listas' && (
           <div className="space-y-4">
-            {/* Header Card: Listas de Pedidos por Fornecedor com botão PDF e Seletor */}
-            <div className="p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3.5 transition-colors">
+            {/* Card Unificado: Listas de Pedidos por Fornecedor, Ações e Valor Total */}
+            <div className="p-3.5 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3 transition-colors">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5">
                   <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 mt-0.5 border border-blue-100 dark:border-blue-800/60">
@@ -2282,133 +2475,94 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                       Listas de Pedidos por Fornecedor
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                      Produtos onde cada fornecedor teve o melhor preço ou foi escolhido. Edite a quantidade antes de gerar o PDF.
+                      Edite a quantidade antes de gerar o PDF.
                     </p>
                   </div>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={handleOpenOrderPrintModal}
-                  disabled={!activeOrderSupplier || wonItemsForActiveSupplier.length === 0}
-                  className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer shrink-0"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>PDF</span>
-                </button>
               </div>
 
               <div>
                 <label className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1.5">
                   SELECIONE O FORNECEDOR:
                 </label>
-                <div className="relative">
-                  <Building2 className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <select
-                    value={activeOrderSupplier?.id || ''}
-                    onChange={(e) => setSelectedOrderSupplierId(e.target.value)}
-                    className="w-full pl-9 pr-9 py-2.5 rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold text-xs text-slate-800 dark:text-slate-100 focus:border-blue-600 dark:focus:border-blue-500 outline-hidden shadow-2xs appearance-none cursor-pointer transition-colors"
-                  >
-                    {(enabledSuppliers.length > 0 ? enabledSuppliers : suppliers).map((s) => {
-                      const wonCount = wonProductsBySupplier[s.id]?.length || 0;
-                      return (
-                        <option
-                          key={s.id}
-                          value={s.id}
-                          className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                        >
-                          {s.nome} ({wonCount} {wonCount === 1 ? 'item' : 'itens'})
-                        </option>
-                      );
-                    })}
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <div className="flex items-center gap-1.5 w-full min-w-0">
+                  <div className="relative flex-1 min-w-0">
+                    <Building2 className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <select
+                      value={activeOrderSupplier?.id || ''}
+                      onChange={(e) => setSelectedOrderSupplierId(e.target.value)}
+                      className="w-full h-9 pl-8 pr-7 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold text-xs text-slate-800 dark:text-slate-100 focus:border-blue-600 dark:focus:border-blue-500 outline-hidden shadow-2xs appearance-none cursor-pointer transition-colors truncate"
+                    >
+                      {(enabledSuppliers.length > 0 ? enabledSuppliers : suppliers).map((s) => {
+                        const wonCount = wonProductsBySupplier[s.id]?.length || 0;
+                        return (
+                          <option
+                            key={s.id}
+                            value={s.id}
+                            className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                          >
+                            {s.nome} ({wonCount} {wonCount === 1 ? 'item' : 'itens'})
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+
+                  {/* Botões de Ação inline: WhatsApp (somente ícone), PDF, Copiar */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleSendOrderWhatsApp}
+                      disabled={!activeOrderSupplier || wonItemsForActiveSupplier.length === 0}
+                      className="w-9 h-9 rounded-xl bg-[#25D366] hover:bg-[#20ba59] disabled:opacity-40 text-white flex items-center justify-center transition-all cursor-pointer shadow-xs shrink-0"
+                      title="Enviar pedido por WhatsApp"
+                      aria-label="WhatsApp"
+                    >
+                      <MessageSquare className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleOpenOrderPrintModal}
+                      disabled={!activeOrderSupplier || wonItemsForActiveSupplier.length === 0}
+                      className="h-9 px-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer shadow-xs shrink-0"
+                      title="Gerar PDF do pedido"
+                    >
+                      <Printer className="w-3.5 h-3.5 shrink-0" />
+                      <span>PDF</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyOrderSummary}
+                      disabled={!activeOrderSupplier || wonItemsForActiveSupplier.length === 0}
+                      className="w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-200 flex items-center justify-center transition-all cursor-pointer shadow-2xs shrink-0"
+                      title="Copiar dados do pedido"
+                      aria-label="Copiar dados do pedido"
+                    >
+                      {copiedOrderText ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
+
+              {/* Banner Verde: Valor Total do Pedido */}
+              {activeOrderSupplier && (
+                <div className="px-3.5 py-2.5 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/45 border border-emerald-200/90 dark:border-emerald-800/60 flex items-center justify-between">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                    VALOR TOTAL DO PEDIDO
+                  </span>
+                  <span className="text-xl sm:text-2xl font-black text-emerald-800 dark:text-emerald-400 tracking-tight">
+                    {formatCurrency(totalOrderValue)}
+                  </span>
+                </div>
+              )}
             </div>
-
-            {/* Card de Resumo do Pedido do Fornecedor */}
-            {activeOrderSupplier && (
-              <div className="p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3.5 transition-colors">
-                {/* Banner Verde: Valor Total do Pedido */}
-                <div className="p-3.5 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/45 border border-emerald-200/90 dark:border-emerald-800/60 flex items-center justify-between">
-                  <div>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 block">
-                      VALOR TOTAL DO PEDIDO
-                    </span>
-                    <span className="text-[11px] text-emerald-800 dark:text-emerald-300 font-medium block mt-0.5">
-                      Soma de todos os subtotais dos produtos ganhos
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-xl sm:text-2xl font-black text-emerald-800 dark:text-emerald-400 tracking-tight">
-                      {formatCurrency(totalOrderValue)}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Fornecedor, Badge e Contato */}
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h4 className="text-base font-black text-slate-900 dark:text-slate-100">
-                      {activeOrderSupplier.nome}
-                    </h4>
-                    <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-black bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 flex items-center gap-1">
-                      <Trophy className="w-3 h-3 text-amber-600 dark:text-amber-400" />
-                      {wonItemsForActiveSupplier.length} {wonItemsForActiveSupplier.length === 1 ? 'produto ganho' : 'produtos ganhos'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-                    {activeOrderSupplier.telefone || 'Sem telefone'} • {activeOrderSupplier.email || 'Sem e-mail'}
-                  </p>
-                </div>
-
-                {/* Botões de Ação: WhatsApp, PDF, Copiar */}
-                <div className="flex items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleSendOrderWhatsApp}
-                    disabled={wonItemsForActiveSupplier.length === 0}
-                    className="flex-1 py-2 px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba59] disabled:opacity-40 text-white text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-xs"
-                  >
-                    <MessageSquare className="w-4 h-4" />
-                    <span>WhatsApp</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleOpenOrderPrintModal}
-                    disabled={wonItemsForActiveSupplier.length === 0}
-                    className="flex-1 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-xs"
-                  >
-                    <Printer className="w-4 h-4" />
-                    <span>PDF</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleCopyOrderSummary}
-                    disabled={wonItemsForActiveSupplier.length === 0}
-                    className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-200 transition-all cursor-pointer shadow-2xs"
-                    title="Copiar dados do pedido"
-                  >
-                    {copiedOrderText ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <Copy className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-
-                {/* Banner de Aviso Amarelo */}
-                <div className="p-3 bg-amber-50/80 dark:bg-amber-950/40 rounded-2xl border border-amber-200/80 dark:border-amber-800/60 flex items-start gap-2.5">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                  <p className="text-[11.5px] text-amber-900 dark:text-amber-200 leading-relaxed">
-                    <strong>Ajuste as quantidades desejadas abaixo:</strong> você pode aumentar, diminuir ou zerar qualquer produto antes de gerar o PDF ou enviar por WhatsApp.
-                  </p>
-                </div>
-              </div>
-            )}
 
             {/* Lista dos Produtos Ganhos com Stepper de Quantidade */}
             <div className="space-y-3">

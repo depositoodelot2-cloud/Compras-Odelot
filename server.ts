@@ -26,6 +26,8 @@ interface DatabaseSchema {
   users: any[];
   catalog: any[];
   dispute_selections: any[];
+  sublists: any[];
+  sublist_items: any[];
 }
 
 const INITIAL_DB: DatabaseSchema = {
@@ -36,6 +38,8 @@ const INITIAL_DB: DatabaseSchema = {
   users: [],
   catalog: [],
   dispute_selections: [],
+  sublists: [],
+  sublist_items: [],
 };
 
 // In-Memory Database initialized from file or default
@@ -47,6 +51,12 @@ if (fs.existsSync(DB_FILE)) {
     dbState = { ...INITIAL_DB, ...JSON.parse(raw) };
     if (!Array.isArray(dbState.dispute_selections)) {
       dbState.dispute_selections = [];
+    }
+    if (!Array.isArray(dbState.sublists)) {
+      dbState.sublists = [];
+    }
+    if (!Array.isArray(dbState.sublist_items)) {
+      dbState.sublist_items = [];
     }
   } catch (err) {
     console.warn('Error reading database.json, using defaults:', err);
@@ -427,6 +437,166 @@ app.post('/api/save-quote', (req: Request, res: Response) => {
 
   persistDb();
   res.json({ success: true, quote: idx >= 0 ? quotes[idx] : quote });
+});
+
+function pruneExpiredSublistsFromDb(): boolean {
+  const nowMs = Date.now();
+  const expiredIds = new Set<string>();
+  const keptSublists = (dbState.sublists || []).filter((s: any) => {
+    const expMs = s?.expiresAtIso ? new Date(s.expiresAtIso).getTime() : NaN;
+    if (Number.isFinite(expMs) && expMs <= nowMs) {
+      if (s.id) expiredIds.add(s.id);
+      return false;
+    }
+    return true;
+  });
+  const keptItems = (dbState.sublist_items || []).filter((it: any) => {
+    if (it?.sublistId && expiredIds.has(it.sublistId)) return false;
+    const expMs = it?.expiresAtIso ? new Date(it.expiresAtIso).getTime() : NaN;
+    if (Number.isFinite(expMs) && expMs <= nowMs) return false;
+    return true;
+  });
+  const changed =
+    keptSublists.length !== (dbState.sublists || []).length ||
+    keptItems.length !== (dbState.sublist_items || []).length;
+  if (changed) {
+    dbState.sublists = keptSublists;
+    dbState.sublist_items = keptItems;
+    persistDb();
+  }
+  return changed;
+}
+
+// Sublists endpoints (isolated from main lists, products, quotes, suppliers and catalog)
+app.get('/api/sublists', (req: Request, res: Response) => {
+  pruneExpiredSublistsFromDb();
+  const parentListId = String(req.query.parentListId || '').trim();
+  const list = (dbState.sublists || [])
+    .filter((s: any) => (!parentListId ? true : s.parentListId === parentListId))
+    .sort((a: any, b: any) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')));
+  res.json({ sublists: list });
+});
+
+app.get('/api/sublists/:sublistId/items', (req: Request, res: Response) => {
+  pruneExpiredSublistsFromDb();
+  const sublistId = String(req.params.sublistId || '').trim();
+  const parentListId = String(req.query.parentListId || '').trim();
+  const items = (dbState.sublist_items || []).filter(
+    (it: any) =>
+      it.sublistId === sublistId &&
+      (!parentListId || it.parentListId === parentListId)
+  );
+  res.json({ items });
+});
+
+app.post('/api/sublists', (req: Request, res: Response) => {
+  const { sublist, items } = req.body || {};
+  if (!sublist || !sublist.id || !sublist.parentListId || !sublist.nome) {
+    return res.status(400).json({ error: 'Dados da sublista incompletos' });
+  }
+  pruneExpiredSublistsFromDb();
+  const existingIdx = (dbState.sublists || []).findIndex((s: any) => s.id === sublist.id);
+  if (existingIdx >= 0) {
+    dbState.sublists[existingIdx] = sublist;
+  } else {
+    dbState.sublists.unshift(sublist);
+  }
+  if (Array.isArray(items)) {
+    const otherItems = (dbState.sublist_items || []).filter((it: any) => it.sublistId !== sublist.id);
+    dbState.sublist_items = [...items, ...otherItems];
+  }
+  persistDb();
+  res.json({ success: true, sublistId: sublist.id, itemCount: Array.isArray(items) ? items.length : 0 });
+});
+
+app.delete('/api/sublists/:sublistId', (req: Request, res: Response) => {
+  const sublistId = String(req.params.sublistId || '').trim();
+  if (!sublistId) {
+    return res.status(400).json({ error: 'sublistId obrigatório' });
+  }
+  dbState.sublists = (dbState.sublists || []).filter((s: any) => s.id !== sublistId);
+  dbState.sublist_items = (dbState.sublist_items || []).filter((it: any) => it.sublistId !== sublistId);
+  persistDb();
+  res.json({ success: true });
+});
+
+app.post('/api/sublists/:sublistId/items', (req: Request, res: Response) => {
+  const sublistId = String(req.params.sublistId || '').trim();
+  const { item } = req.body || {};
+  if (!sublistId || !item || !item.id || !item.parentListId || !item.nome) {
+    return res.status(400).json({ error: 'Dados do item da sublista incompletos' });
+  }
+  pruneExpiredSublistsFromDb();
+  const normalizedItem = { ...item, sublistId };
+  const idx = (dbState.sublist_items || []).findIndex(
+    (it: any) => it.id === normalizedItem.id && it.sublistId === sublistId
+  );
+  if (idx >= 0) {
+    dbState.sublist_items[idx] = normalizedItem;
+  } else {
+    dbState.sublist_items.unshift(normalizedItem);
+  }
+  const newCount = (dbState.sublist_items || []).filter((it: any) => it.sublistId === sublistId).length;
+  const subIdx = (dbState.sublists || []).findIndex((s: any) => s.id === sublistId);
+  if (subIdx >= 0) {
+    dbState.sublists[subIdx] = { ...dbState.sublists[subIdx], itemCount: newCount };
+  }
+  persistDb();
+  res.json({ success: true, item: normalizedItem, itemCount: newCount });
+});
+
+app.delete('/api/sublists/:sublistId/items/:itemId', (req: Request, res: Response) => {
+  const sublistId = String(req.params.sublistId || '').trim();
+  const itemId = String(req.params.itemId || '').trim();
+  if (!sublistId || !itemId) {
+    return res.status(400).json({ error: 'sublistId e itemId obrigatórios' });
+  }
+  dbState.sublist_items = (dbState.sublist_items || []).filter(
+    (it: any) => !(it.sublistId === sublistId && it.id === itemId)
+  );
+  const newCount = (dbState.sublist_items || []).filter((it: any) => it.sublistId === sublistId).length;
+  const subIdx = (dbState.sublists || []).findIndex((s: any) => s.id === sublistId);
+  if (subIdx >= 0) {
+    dbState.sublists[subIdx] = { ...dbState.sublists[subIdx], itemCount: newCount };
+  }
+  persistDb();
+  res.json({ success: true, itemCount: newCount });
+});
+
+app.delete('/api/sublists/:sublistId/items', (req: Request, res: Response) => {
+  const sublistId = String(req.params.sublistId || '').trim();
+  if (!sublistId) {
+    return res.status(400).json({ error: 'sublistId obrigatório' });
+  }
+  dbState.sublist_items = (dbState.sublist_items || []).filter((it: any) => it.sublistId !== sublistId);
+  const subIdx = (dbState.sublists || []).findIndex((s: any) => s.id === sublistId);
+  if (subIdx >= 0) {
+    dbState.sublists[subIdx] = { ...dbState.sublists[subIdx], itemCount: 0 };
+  }
+  persistDb();
+  res.json({ success: true, itemCount: 0 });
+});
+
+app.post('/api/sublists/:sublistId/items/delete-batch', (req: Request, res: Response) => {
+  const sublistId = String(req.params.sublistId || '').trim();
+  const rawIds = req.body?.itemIds;
+  if (!sublistId || !Array.isArray(rawIds)) {
+    return res.status(400).json({ error: 'sublistId e itemIds obrigatórios' });
+  }
+  const idsToRemove = new Set(rawIds.map((id: any) => String(id || '').trim()).filter(Boolean));
+  if (idsToRemove.size === 0) {
+    return res.json({ success: true });
+  }
+  dbState.sublist_items = (dbState.sublist_items || []).filter(
+    (it: any) => !(it.sublistId === sublistId && idsToRemove.has(String(it.id)))
+  );
+  const remainingCount = (dbState.sublist_items || []).filter((it: any) => it.sublistId === sublistId).length;
+  const subIdx = (dbState.sublists || []).findIndex((s: any) => s.id === sublistId);
+  if (subIdx >= 0) {
+    dbState.sublists[subIdx] = { ...dbState.sublists[subIdx], itemCount: remainingCount };
+  }
+  persistDb();
+  res.json({ success: true, itemCount: remainingCount });
 });
 
 // Vite or Static files handler

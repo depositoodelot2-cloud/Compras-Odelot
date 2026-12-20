@@ -129,3 +129,30 @@ export interface CatalogProduct {
   codigoBarras?: string;
   fotoUrl?: string;
 }
+
+export interface SublistRecord {
+  id: string;
+  parentListId: string;
+  parentListNome: string;
+  parentListFabrica: string;
+  nome: string;
+  itemCount: number;
+  incluirComprados?: boolean;
+  criadoPor: {
+    id: string;
+    nome: string;
+    cargo?: string;
+    avatar?: string;
+    cor?: string;
+  };
+  ownerUid?: string;
+  criadoEm: string; // ISO string
+  expiresAtIso: string; // ISO string (+45 days)
+}
+
+export interface SublistItemRecord extends Omit<ProductItem, 'listaId'> {
+  sublistId: string;
+  parentListId: string;
+  originalProductId: string;
+  expiresAtIso: string; // ISO string (+45 days)
+}

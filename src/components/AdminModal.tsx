@@ -34,9 +34,12 @@ import {
   ZoomIn,
   AlertCircle,
   Loader2,
-  Database
+  Database,
+  Layers,
+  ArrowLeft
 } from 'lucide-react';
-import { UserProfile, Supplier, PurchaseList, ProductItem, CatalogProduct, Priority } from '../types';
+import { UserProfile, Supplier, PurchaseList, ProductItem, CatalogProduct, Priority, SublistRecord, SublistItemRecord } from '../types';
+import { subscribeToSublists } from '../services/sublistsService';
 import { USER_AVATAR_COLORS, getUserColorHex, capitalizeWords } from '../utils';
 import { CameraModal } from './CameraModal';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
@@ -68,6 +71,8 @@ interface AdminModalProps {
   onDeleteSupplier: (supplierId: string) => void;
   activeList: PurchaseList;
   lists?: PurchaseList[];
+  activeSublist?: SublistRecord | null;
+  activeSublistItems?: SublistItemRecord[];
   products: ProductItem[];
   catalog: CatalogProduct[];
   onImportProducts: (imported: Partial<ProductItem>[]) => void;
@@ -78,7 +83,8 @@ interface AdminModalProps {
     item: CatalogProduct,
     quantidade?: number,
     prioridade?: Priority,
-    targetListId?: string
+    targetListId?: string,
+    targetSublist?: SublistRecord | null
   ) => void | Promise<boolean>;
   onSaveCatalogItem?: (item: Omit<CatalogProduct, 'id'> & { id?: string }) => void | Promise<void>;
   onDeleteCatalogItem?: (id: string) => void;
@@ -105,6 +111,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   onSaveSupplier,
   onDeleteSupplier,
   activeList,
+  activeSublist,
+  activeSublistItems = [],
   lists = [],
   products,
   catalog,
@@ -199,15 +207,48 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   // Listas disponíveis e controle de dropdown ao clicar no botão (+) do card de produto
   const availableLists = lists && lists.length > 0 ? lists : activeList ? [activeList] : [];
   const [addToListDropdownItemId, setAddToListDropdownItemId] = useState<string | null>(null);
+  const [selectedTargetListId, setSelectedTargetListId] = useState<string | null>(null);
+  const [selectedTargetSublistId, setSelectedTargetSublistId] = useState<string>('');
+  const [sublistsByListId, setSublistsByListId] = useState<Record<string, SublistRecord[]>>({});
+  const [loadingSublistsForListId, setLoadingSublistsForListId] = useState<string | null>(null);
+  const [isConfirmingSublistAdd, setIsConfirmingSublistAdd] = useState(false);
   const [addToListUpwards, setAddToListUpwards] = useState(false);
   const [addedListFeedback, setAddedListFeedback] = useState<Record<string, string>>({});
   const [catalogToastMessage, setCatalogToastMessage] = useState<string | null>(null);
+
+  // Carrega as sublistas ativas da lista selecionada no popover "+" do Catálogo
+  useEffect(() => {
+    if (!addToListDropdownItemId || !selectedTargetListId) return;
+    setLoadingSublistsForListId(selectedTargetListId);
+    let didReceive = false;
+    const unsubscribe = subscribeToSublists(selectedTargetListId, (items) => {
+      didReceive = true;
+      setSublistsByListId((prev) => ({ ...prev, [selectedTargetListId]: items }));
+      setSelectedTargetSublistId((prev) => {
+        const latestEditableId = items[0]?.id || '';
+        if (prev && latestEditableId && prev === latestEditableId) return prev;
+        return latestEditableId;
+      });
+      setLoadingSublistsForListId((curr) => (curr === selectedTargetListId ? null : curr));
+    });
+    const fallbackTimer = setTimeout(() => {
+      if (!didReceive) {
+        setLoadingSublistsForListId((curr) => (curr === selectedTargetListId ? null : curr));
+      }
+    }, 1500);
+    return () => {
+      clearTimeout(fallbackTimer);
+      unsubscribe();
+    };
+  }, [addToListDropdownItemId, selectedTargetListId]);
 
   // Fecha dropdowns de listas e opções ao clicar em qualquer lugar fora
   useEffect(() => {
     if (!addToListDropdownItemId && !activeCatalogMenuId) return;
     const handleGlobalClick = () => {
       setAddToListDropdownItemId(null);
+      setSelectedTargetListId(null);
+      setSelectedTargetSublistId('');
       setActiveCatalogMenuId(null);
     };
     document.addEventListener('click', handleGlobalClick);
@@ -239,6 +280,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     failedCount: number;
     currentItemName: string;
     errorMessage: string | null;
+    errorType?: 'bucket-missing' | 'permission' | 'other' | null;
     completedMessage: string | null;
   }>({
     running: false,
@@ -249,8 +291,70 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     failedCount: 0,
     currentItemName: '',
     errorMessage: null,
+    errorType: null,
     completedMessage: null,
   });
+  const [copiedStorageRules, setCopiedStorageRules] = useState(false);
+
+  const firebaseProjectId = (firebaseConfig as any).projectId || '';
+  const firebaseStorageConsoleUrl = firebaseProjectId
+    ? `https://console.firebase.google.com/project/${firebaseProjectId}/storage`
+    : 'https://console.firebase.google.com/';
+  const firebaseStorageRulesUrl = firebaseProjectId
+    ? `https://console.firebase.google.com/project/${firebaseProjectId}/storage/rules`
+    : 'https://console.firebase.google.com/';
+
+  const STORAGE_RULES_CONTENT = `rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAuthorizedUser() {
+      return request.auth != null;
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null
+        && request.resource.size <= 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /produtos/{fileName} {
+      allow read: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidImageUpload();
+      allow delete: if isAuthorizedUser();
+    }
+
+    match /catalogo/{fileName} {
+      allow read: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidImageUpload();
+      allow delete: if isAuthorizedUser();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}`;
+
+  const handleCopyStorageRules = async () => {
+    try {
+      await navigator.clipboard.writeText(STORAGE_RULES_CONTENT);
+      setCopiedStorageRules(true);
+      setTimeout(() => setCopiedStorageRules(false), 2500);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = STORAGE_RULES_CONTENT;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        setCopiedStorageRules(true);
+        setTimeout(() => setCopiedStorageRules(false), 2500);
+      } catch {}
+      document.body.removeChild(textarea);
+    }
+  };
 
   const legacyBase64Products = (products || []).filter((p) => isBase64ImageUrl(p.fotoUrl));
   const legacyBase64Catalog = (catalog || []).filter((c) => isBase64ImageUrl(c.fotoUrl));
@@ -294,6 +398,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     let migratedCatalog = 0;
     let failedCount = 0;
     let fatalError: string | null = null;
+    let fatalErrorType: 'bucket-missing' | 'permission' | 'other' | null = null;
 
     for (const prod of productsToMigrate) {
       current++;
@@ -315,6 +420,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
         failedCount++;
         if (isStorageBucketUnavailableError(err) || isStoragePermissionError(err)) {
           fatalError = translateStorageError(err);
+          fatalErrorType = isStorageBucketUnavailableError(err) ? 'bucket-missing' : 'permission';
           break;
         }
         console.warn(`Falha ao migrar foto do produto ${prod.nome}:`, err);
@@ -353,6 +459,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           failedCount++;
           if (isStorageBucketUnavailableError(err) || isStoragePermissionError(err)) {
             fatalError = translateStorageError(err);
+            fatalErrorType = isStorageBucketUnavailableError(err) ? 'bucket-missing' : 'permission';
             break;
           }
           console.warn(`Falha ao migrar foto do catálogo ${cat.nome}:`, err);
@@ -380,6 +487,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       failedCount,
       currentItemName: '',
       errorMessage: fatalError,
+      errorType: fatalErrorType,
       completedMessage: fatalError
         ? null
         : `Migração concluída: ${migratedProducts} foto(s) de produtos e ${migratedCatalog} do catálogo enviadas ao Firebase Storage${
@@ -821,7 +929,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
   const isAddingToListRef = useRef<Record<string, boolean>>({});
 
-  const handleAddToList = async (item: CatalogProduct, list: PurchaseList) => {
+  const handleAddToList = async (
+    item: CatalogProduct,
+    list: PurchaseList,
+    targetSublist?: SublistRecord | null
+  ) => {
     if (!onAddFromCatalog || !list?.id) return;
 
     // Guard against rapid duplicate clicks (within 1.5s)
@@ -830,30 +942,41 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
     try {
       const listName = list.fabrica || list.nome || 'Lista';
+      const destinationLabel = targetSublist
+        ? `sublista "${targetSublist.nome}"`
+        : `lista "${listName}"`;
 
-      // Check if item is ALREADY pending in this list
-      const isAlreadyInList = products.some((p) => {
-        if (p.listaId !== list.id || p.status === 'comprado') return false;
-        const matchName = p.nome && item.nome && p.nome.trim().toLowerCase() === item.nome.trim().toLowerCase();
-        const matchBarcode = Boolean(
-          item.codigoBarras && item.codigoBarras.trim() &&
-          p.codigoBarras && p.codigoBarras.trim() &&
-          item.codigoBarras.trim() === p.codigoBarras.trim()
-        );
-        return Boolean(matchName || matchBarcode);
-      });
+      // Only block duplicate check against main list when adding to the main list
+      if (!targetSublist) {
+        const isAlreadyInList = products.some((p) => {
+          if (p.listaId !== list.id || p.status === 'comprado') return false;
+          const matchName = p.nome && item.nome && p.nome.trim().toLowerCase() === item.nome.trim().toLowerCase();
+          const matchBarcode = Boolean(
+            item.codigoBarras && item.codigoBarras.trim() &&
+            p.codigoBarras && p.codigoBarras.trim() &&
+            item.codigoBarras.trim() === p.codigoBarras.trim()
+          );
+          return Boolean(matchName || matchBarcode);
+        });
 
-      if (isAlreadyInList) {
-        setCatalogToastMessage(`"${item.nome}" já está incluído na lista "${listName}"!`);
-        setTimeout(() => {
-          setCatalogToastMessage(null);
-        }, 3000);
-        return;
+        if (isAlreadyInList) {
+          setCatalogToastMessage(`"${item.nome}" já está incluído na lista "${listName}"!`);
+          setTimeout(() => {
+            setCatalogToastMessage(null);
+          }, 3000);
+          return;
+        }
       }
 
       const parsedQty = parseFloat(item.unidadePadrao);
       const qty = !isNaN(parsedQty) && parsedQty > 0 ? parsedQty : 1;
-      const added = await onAddFromCatalog(item, qty, item.prioridadePadrao || 'cotacao', list.id);
+      const added = await onAddFromCatalog(
+        item,
+        qty,
+        item.prioridadePadrao || 'cotacao',
+        list.id,
+        targetSublist ?? null
+      );
       if (added === false) {
         setCatalogToastMessage('Não foi possível adicionar o item: selecione uma lista válida.');
         setTimeout(() => {
@@ -863,8 +986,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       }
 
       setAddedCatalogIds((prev) => ({ ...prev, [item.id]: true }));
-      setAddedListFeedback((prev) => ({ ...prev, [item.id]: listName }));
-      setCatalogToastMessage(`"${item.nome}" incluído na lista "${listName}"!`);
+      setAddedListFeedback((prev) => ({
+        ...prev,
+        [item.id]: targetSublist ? targetSublist.nome : listName,
+      }));
+      setCatalogToastMessage(`"${item.nome}" incluído na ${destinationLabel}!`);
       setTimeout(() => {
         setAddedCatalogIds((prev) => ({ ...prev, [item.id]: false }));
         setAddedListFeedback((prev) => {
@@ -1809,9 +1935,60 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 )}
 
                 {migrationState.errorMessage && (
-                  <div className="p-2.5 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/60 rounded-xl flex items-start gap-2 text-[11px] text-rose-800 dark:text-rose-300 font-medium">
-                    <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-                    <span className="flex-1 leading-snug">{migrationState.errorMessage}</span>
+                  <div className="p-3 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/60 rounded-xl space-y-2.5 text-[11px] text-rose-800 dark:text-rose-200">
+                    <div className="flex items-start gap-2 font-medium">
+                      <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      <span className="flex-1 leading-snug">{migrationState.errorMessage}</span>
+                    </div>
+                    {(migrationState.errorType === 'bucket-missing' || migrationState.errorType === 'permission') && (
+                      <div className="pt-2 border-t border-rose-200/80 dark:border-rose-800/60 space-y-2">
+                        <ol className="list-decimal list-inside space-y-1 text-[10.5px] text-rose-900/90 dark:text-rose-200/90 leading-snug">
+                          {migrationState.errorType === 'bucket-missing' && (
+                            <li>
+                              Abra o Firebase Storage do projeto <strong>{firebaseProjectId}</strong> e clique em <strong>Começar / Get Started</strong> para criar o bucket.
+                            </li>
+                          )}
+                          <li>
+                            Na aba <strong>Regras (Rules)</strong>, cole as regras do projeto e clique em <strong>Publicar</strong>.
+                          </li>
+                          <li>
+                            Volte aqui e clique novamente em <strong>Migrar fotos antigas</strong>.
+                          </li>
+                        </ol>
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <a
+                            href={migrationState.errorType === 'permission' ? firebaseStorageRulesUrl : firebaseStorageConsoleUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition-colors shadow-2xs"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>
+                              {migrationState.errorType === 'permission'
+                                ? 'Abrir Regras do Storage'
+                                : 'Ativar no Firebase Console'}
+                            </span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={handleCopyStorageRules}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-rose-100/70 dark:hover:bg-rose-900/40 border border-rose-200 dark:border-rose-700 text-rose-800 dark:text-rose-200 text-[11px] font-bold transition-colors cursor-pointer"
+                          >
+                            {copiedStorageRules ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                                <span>Regras copiadas!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copiar storage.rules</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -2033,7 +2210,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-medium px-1">
                 <span>
                   Base permanente ({catalog.length} itens) • Lista ativa:{' '}
-                  <strong className="text-slate-700 dark:text-slate-200">{activeList?.fabrica || activeList?.nome || 'Principal'}</strong>
+                  <strong className="text-slate-700 dark:text-slate-200">
+                    {activeList?.fabrica || activeList?.nome || 'Principal'}
+                    {activeSublist ? ` · ${activeSublist.nome}` : ''}
+                  </strong>
                 </span>
               </div>
 
@@ -2059,11 +2239,9 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   .map((item, idx) => {
                     const isAdded = !!addedCatalogIds[item.id];
 
-                    // Identifica se este produto do catálogo está presente em alguma lista ativa (pendente de compra)
-                    const matchingProducts = products.filter((p) => {
-                      // Se já foi comprado ou concluído, não está mais presente na lista de compras ativa
+                    // Identifica se este produto do catálogo está presente em alguma lista ativa (ou na sublista ativa)
+                    const matchesCatalogItem = (p: { nome?: string; codigoBarras?: string; status?: string }) => {
                       if (p.status === 'comprado') return false;
-
                       const matchByName =
                         p.nome && item.nome && p.nome.trim().toLowerCase() === item.nome.trim().toLowerCase();
                       const matchByBarcode =
@@ -2073,9 +2251,16 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         p.codigoBarras.trim() &&
                         item.codigoBarras.trim() === p.codigoBarras.trim();
                       return Boolean(matchByName || matchByBarcode);
-                    });
+                    };
 
-                    const inListNames = Array.from(
+                    const matchingProducts = products.filter(
+                      (p) => (!activeSublist || p.listaId !== activeList?.id) && matchesCatalogItem(p)
+                    );
+                    const isInActiveSublist = Boolean(
+                      activeSublist && activeSublistItems.some(matchesCatalogItem)
+                    );
+
+                    const otherListNames = Array.from(
                       new Set(
                         matchingProducts
                           .map((p) => {
@@ -2085,6 +2270,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           .filter(Boolean) as string[]
                       )
                     );
+
+                    const inListNames = isInActiveSublist && activeSublist
+                      ? [`${activeList?.fabrica || activeList?.nome || 'Lista'} · ${activeSublist.nome}`, ...otherListNames]
+                      : otherListNames;
 
                     return (
                       <div
@@ -2202,10 +2391,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                   setActiveCatalogMenuId(null);
                                   if (addToListDropdownItemId === item.id) {
                                     setAddToListDropdownItemId(null);
+                                    setSelectedTargetListId(null);
+                                    setSelectedTargetSublistId('');
                                   } else {
                                     const rect = e.currentTarget.getBoundingClientRect();
                                     setAddToListUpwards(window.innerHeight - rect.bottom < 250);
                                     setAddToListDropdownItemId(item.id);
+                                    setSelectedTargetListId(null);
+                                    setSelectedTargetSublistId('');
                                   }
                                 }}
                                 className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all cursor-pointer shadow-2xs active:scale-95 ${
@@ -2228,66 +2421,201 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                 )}
                               </button>
 
-                              {/* Dropdown com os nomes das listas existentes */}
-                              {addToListDropdownItemId === item.id && (
-                                <div
-                                  onClick={(e) => e.stopPropagation()}
-                                  className={`absolute right-0 z-50 w-56 sm:w-64 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 py-1.5 animate-in fade-in zoom-in-95 duration-150 ${
-                                    addToListUpwards
-                                      ? 'bottom-full mb-1.5 origin-bottom-right'
-                                      : 'top-full mt-1.5 origin-top-right'
-                                  }`}
-                                >
-                                  <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-800/80 rounded-t-2xl">
-                                    <div className="flex items-center gap-1.5">
-                                      <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                                        Incluir na Lista:
-                                      </span>
-                                    </div>
-                                    <span className="text-[10px] font-bold text-blue-600 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/70 px-1.5 py-0.5 rounded-md border border-blue-200/60 dark:border-blue-800/60">
-                                      {availableLists.length} {availableLists.length === 1 ? 'lista' : 'listas'}
-                                    </span>
-                                  </div>
+                              {/* Dropdown com os nomes das listas existentes + etapa de seleção de sublista */}
+                              {addToListDropdownItemId === item.id && (() => {
+                                const targetListObj = selectedTargetListId
+                                  ? availableLists.find((l) => l.id === selectedTargetListId) || null
+                                  : null;
+                                const listSublists = selectedTargetListId
+                                  ? (sublistsByListId[selectedTargetListId] || [])
+                                  : [];
+                                const isLoadingSublists = Boolean(
+                                  selectedTargetListId && loadingSublistsForListId === selectedTargetListId && listSublists.length === 0
+                                );
 
-                                  <div className="p-1 max-h-52 overflow-y-auto space-y-0.5">
-                                    {availableLists.length === 0 ? (
-                                      <div className="p-3 text-center text-xs text-slate-400 dark:text-slate-500">
-                                        Nenhuma lista cadastrada no momento
-                                      </div>
+                                return (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className={`absolute right-0 z-50 w-60 sm:w-68 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 py-1.5 animate-in fade-in zoom-in-95 duration-150 ${
+                                      addToListUpwards
+                                        ? 'bottom-full mb-1.5 origin-bottom-right'
+                                        : 'top-full mt-1.5 origin-top-right'
+                                    }`}
+                                  >
+                                    {!targetListObj ? (
+                                      <>
+                                        <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-800/80 rounded-t-2xl">
+                                          <div className="flex items-center gap-1.5">
+                                            <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                                              Incluir na Lista:
+                                            </span>
+                                          </div>
+                                          <span className="text-[10px] font-bold text-blue-600 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/70 px-1.5 py-0.5 rounded-md border border-blue-200/60 dark:border-blue-800/60">
+                                            {availableLists.length} {availableLists.length === 1 ? 'lista' : 'listas'}
+                                          </span>
+                                        </div>
+
+                                        <div className="p-1 max-h-52 overflow-y-auto space-y-0.5">
+                                          {availableLists.length === 0 ? (
+                                            <div className="p-3 text-center text-xs text-slate-400 dark:text-slate-500">
+                                              Nenhuma lista cadastrada no momento
+                                            </div>
+                                          ) : (
+                                            availableLists.map((l) => {
+                                              const isProductInThisList =
+                                                activeSublist && l.id === activeList?.id
+                                                  ? isInActiveSublist
+                                                  : matchingProducts.some((p) => p.listaId === l.id);
+                                              const listTitle = l.fabrica || l.nome || 'Lista';
+                                              return (
+                                                <button
+                                                  key={l.id}
+                                                  type="button"
+                                                  onClick={() => {
+                                                    const cachedSubs = sublistsByListId[l.id] || [];
+                                                    setSelectedTargetListId(l.id);
+                                                    const defaultSub = cachedSubs[0]?.id || '';
+                                                    setSelectedTargetSublistId(defaultSub);
+                                                  }}
+                                                  className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer group hover:bg-blue-50/80 dark:hover:bg-blue-950/60 text-slate-700 dark:text-slate-200 hover:text-blue-900 dark:hover:text-blue-200 border border-transparent hover:border-blue-100 dark:hover:border-blue-800/60"
+                                                >
+                                                  <div className="flex items-center gap-2 min-w-0">
+                                                    <div className="w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 group-hover:bg-blue-500 shrink-0" />
+                                                    <span className="truncate">{listTitle}</span>
+                                                  </div>
+                                                  <div className="flex items-center gap-1.5 shrink-0">
+                                                    {isProductInThisList && (
+                                                      <span className="text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800/60 px-1.5 py-0.5 rounded-md">
+                                                        Na lista
+                                                      </span>
+                                                    )}
+                                                    <ChevronDown className="w-3.5 h-3.5 -rotate-90 text-slate-400 dark:text-slate-500 group-hover:text-blue-600 dark:group-hover:text-blue-400 shrink-0" />
+                                                  </div>
+                                                </button>
+                                              );
+                                            })
+                                          )}
+                                        </div>
+                                      </>
                                     ) : (
-                                      availableLists.map((l) => {
-                                        const isProductInThisList = matchingProducts.some((p) => p.listaId === l.id);
-                                        const listTitle = l.fabrica || l.nome || 'Lista';
-                                        return (
+                                      <>
+                                        <div className="px-2.5 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center gap-1.5 bg-slate-50/80 dark:bg-slate-800/80 rounded-t-2xl">
                                           <button
-                                            key={l.id}
                                             type="button"
                                             onClick={() => {
-                                              handleAddToList(item, l);
-                                              setAddToListDropdownItemId(null);
+                                              setSelectedTargetListId(null);
+                                              setSelectedTargetSublistId('');
                                             }}
-                                            className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer group hover:bg-blue-50/80 dark:hover:bg-blue-950/60 text-slate-700 dark:text-slate-200 hover:text-blue-900 dark:hover:text-blue-200 border border-transparent hover:border-blue-100 dark:hover:border-blue-800/60"
+                                            className="w-6 h-6 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                                            title="Voltar para listas"
                                           >
-                                            <div className="flex items-center gap-2 min-w-0">
-                                              <div className="w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 group-hover:bg-blue-500 shrink-0" />
-                                              <span className="truncate">{listTitle}</span>
-                                            </div>
-                                            <div className="flex items-center gap-1.5 shrink-0">
-                                              {isProductInThisList && (
-                                                <span className="text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800/60 px-1.5 py-0.5 rounded-md">
-                                                  Na lista
-                                                </span>
-                                              )}
-                                              <Plus className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 group-hover:text-blue-600 dark:group-hover:text-blue-400 shrink-0" />
-                                            </div>
+                                            <ArrowLeft className="w-3.5 h-3.5" />
                                           </button>
-                                        );
-                                      })
+                                          <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100 truncate flex-1">
+                                            {targetListObj.fabrica || targetListObj.nome || 'Lista'}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setAddToListDropdownItemId(null);
+                                              setSelectedTargetListId(null);
+                                              setSelectedTargetSublistId('');
+                                            }}
+                                            className="w-6 h-6 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                                            title="Fechar"
+                                          >
+                                            <X className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+
+                                        <div className="p-2.5 space-y-2.5">
+                                          <div>
+                                            <label className="flex items-center justify-between gap-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                                              <span className="flex items-center gap-1">
+                                                <Layers className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+                                                Sublista:
+                                              </span>
+                                              {isLoadingSublists && (
+                                                <Loader2 className="w-3 h-3 animate-spin text-indigo-500" />
+                                              )}
+                                            </label>
+                                            <div className="relative">
+                                              <select
+                                                value={selectedTargetSublistId}
+                                                onChange={(e) => setSelectedTargetSublistId(e.target.value)}
+                                                className="w-full appearance-none pl-2.5 pr-7 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900/40 outline-hidden cursor-pointer"
+                                              >
+                                                {listSublists.map((sub, subIdx) => (
+                                                  <option
+                                                    key={sub.id}
+                                                    value={sub.id}
+                                                    disabled={subIdx > 0}
+                                                    className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                                                  >
+                                                    {sub.nome}{sub.itemCount > 0 ? ` (${sub.itemCount})` : ''}{subIdx > 0 ? ' — somente leitura' : ''}
+                                                  </option>
+                                                ))}
+                                                <option
+                                                  value=""
+                                                  className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                                                >
+                                                  Lista principal
+                                                </option>
+                                              </select>
+                                              <ChevronDown className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                            </div>
+                                            {!isLoadingSublists && listSublists.length === 0 && (
+                                              <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">
+                                                Nenhuma sublista ativa. Será incluído na lista principal.
+                                              </p>
+                                            )}
+                                          </div>
+
+                                          <button
+                                            type="button"
+                                            disabled={isConfirmingSublistAdd}
+                                            onClick={async () => {
+                                              const chosenSublist = selectedTargetSublistId
+                                                ? listSublists.find((s) => s.id === selectedTargetSublistId) || null
+                                                : null;
+                                              if (chosenSublist && listSublists[0]?.id && chosenSublist.id !== listSublists[0].id) {
+                                                setCatalogToastMessage('Apenas a última sublista criada pode ser editada.');
+                                                setTimeout(() => setCatalogToastMessage(null), 3500);
+                                                return;
+                                              }
+                                              setIsConfirmingSublistAdd(true);
+                                              try {
+                                                await handleAddToList(item, targetListObj, chosenSublist);
+                                                setAddToListDropdownItemId(null);
+                                                setSelectedTargetListId(null);
+                                                setSelectedTargetSublistId('');
+                                              } finally {
+                                                setIsConfirmingSublistAdd(false);
+                                              }
+                                            }}
+                                            className="w-full min-h-[36px] px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-98"
+                                          >
+                                            {isConfirmingSublistAdd ? (
+                                              <>
+                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                <span>Adicionando...</span>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                                                <span>
+                                                  {selectedTargetSublistId ? 'Adicionar na Sublista' : 'Adicionar na Lista'}
+                                                </span>
+                                              </>
+                                            )}
+                                          </button>
+                                        </div>
+                                      </>
                                     )}
                                   </div>
-                                </div>
-                              )}
+                                );
+                              })()}
                             </div>
 
                             {/* 3-dots menu button */}

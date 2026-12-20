@@ -2,19 +2,17 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   ScanBarcode,
-  Search,
   Plus,
   Minus,
   Camera,
-  Image as ImageIcon,
   Check,
-  Database,
-  ListPlus,
-  Trash2,
-  Barcode as BarcodeIcon,
   ChevronDown,
   AlertCircle,
-  Loader2
+  Loader2,
+  ShoppingCart,
+  Upload,
+  Archive,
+  Pencil,
 } from 'lucide-react';
 import { ProductItem, Priority, UserProfile, PurchaseList, CatalogProduct } from '../types';
 import { getUserColorHex, capitalizeWords } from '../utils';
@@ -42,6 +40,8 @@ interface ProductModalProps {
   currentUser: UserProfile;
   catalog?: CatalogProduct[];
   onOpenNewUser?: () => void;
+  onEditUser?: (user: UserProfile) => void;
+  targetSublistName?: string;
 }
 
 const COMMON_UNITS = [
@@ -67,6 +67,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   currentUser,
   catalog = [],
   onOpenNewUser,
+  onEditUser,
+  targetSublistName,
 }) => {
   const [prioridade, setPrioridade] = useState<Priority>('cotacao');
   const [selectedUserId, setSelectedUserId] = useState<string>(currentUser?.id || '');
@@ -89,6 +91,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [showCatalogSuggestions, setShowCatalogSuggestions] = useState(false);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
+  const [saveToCatalogChecked, setSaveToCatalogChecked] = useState(true);
 
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -96,6 +99,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const draftProductIdRef = useRef<string>('');
   const previewObjectUrlRef = useRef<string | null>(null);
   const lastInitializedKeyRef = useRef<string | null>(null);
+  const hasManuallyToggledCatalogRef = useRef(false);
 
   const revokePreviewUrl = () => {
     if (previewObjectUrlRef.current && previewObjectUrlRef.current.startsWith('blob:')) {
@@ -127,6 +131,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     setSaveError(null);
     setPendingActionWithoutPhoto(null);
     setShowCatalogSuggestions(false);
+    hasManuallyToggledCatalogRef.current = false;
 
     if (productToEdit) {
       draftProductIdRef.current = productToEdit.id || `prod-${Date.now()}`;
@@ -138,9 +143,10 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setQuantidade(productToEdit.quantidade !== undefined && productToEdit.quantidade !== null ? productToEdit.quantidade : 1);
       setUnidade(productToEdit.unidade || 'unidade(s)');
       setFotoUrl(productToEdit.fotoUrl || '');
+      setSaveToCatalogChecked(false);
     } else {
       draftProductIdRef.current = `prod-${Date.now()}`;
-      setPrioridade('cotacao'); // Default selected in Screenshot
+      setPrioridade('cotacao');
       setSelectedUserId(currentUser?.id || '');
       setCodigoBarras('');
       setNome('');
@@ -148,8 +154,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setQuantidade(1);
       setUnidade('unidade(s)');
       setFotoUrl('');
+      setSaveToCatalogChecked(!targetSublistName);
     }
-  }, [isOpen, productToEdit, activeList?.id, activeList?.fabrica, currentUser?.id]);
+  }, [isOpen, productToEdit, activeList?.id, activeList?.fabrica, currentUser?.id, targetSublistName]);
 
   useEffect(() => {
     return () => {
@@ -160,10 +167,32 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   if (!isOpen) return null;
 
   const isEditingExisting = Boolean(productToEdit && productToEdit.id);
+  const selectedBuyer = users.find((u) => u.id === selectedUserId) || currentUser;
+
+  const getBuyerInitials = (user: UserProfile): string => {
+    const clean = String(user?.nome || '').trim();
+    if (clean.length >= 2) return clean.slice(0, 2).toUpperCase();
+    return (user?.avatar || clean || 'U').slice(0, 2).toUpperCase();
+  };
+
+  const priorityOptions: Array<{ value: Priority; label: string; activeClass: string }> = [
+    { value: 'cotacao', label: 'Cotação', activeClass: 'bg-orange-500 border-orange-500 text-white shadow-xs' },
+    { value: 'urgente', label: 'Urgente', activeClass: 'bg-rose-600 border-rose-600 text-white shadow-xs' },
+    { value: 'novo', label: 'Novo', activeClass: 'bg-emerald-600 border-emerald-600 text-white shadow-xs' },
+    { value: 'fixo', label: 'Fixo', activeClass: 'bg-blue-600 border-blue-600 text-white shadow-xs' },
+  ];
+
+  const normalizeCatalogText = (value: string) =>
+    String(value || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
 
   // Filter catalog suggestions when typing in Nome
+  const normalizedNameQuery = normalizeCatalogText(nome);
   const suggestions = catalog.filter((c) =>
-    nome.trim() && c.nome.toLowerCase().includes(nome.toLowerCase())
+    normalizedNameQuery && normalizeCatalogText(c.nome).includes(normalizedNameQuery)
   );
 
   const handleSelectSuggestion = (catItem: CatalogProduct) => {
@@ -182,6 +211,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setPhotoError(null);
       setFotoUrl(catItem.fotoUrl);
     }
+    setSaveToCatalogChecked(false);
+    hasManuallyToggledCatalogRef.current = false;
     setShowCatalogSuggestions(false);
   };
 
@@ -214,6 +245,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         setFotoUrl(matched.fotoUrl);
       }
       if (matched.prioridadePadrao) setPrioridade(matched.prioridadePadrao);
+      if (!isEditingExisting && !hasManuallyToggledCatalogRef.current) {
+        setSaveToCatalogChecked(false);
+      }
+    } else if (!isEditingExisting && !hasManuallyToggledCatalogRef.current) {
+      const q = normalizeCatalogText(nome);
+      if (q && !catalog.some((c) => normalizeCatalogText(c.nome).includes(q))) {
+        setSaveToCatalogChecked(true);
+      }
     }
   };
 
@@ -385,200 +424,97 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-t-[32px] sm:rounded-[32px] shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[95vh] animate-in slide-in-from-bottom-6 duration-200">
-        {/* Top Header matching Screenshot */}
-        <div className="px-6 pt-6 pb-2 flex items-center justify-between">
-          <h2 className="text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight">
-            {isEditingExisting ? 'Editar Produto' : 'Novo Produto'}
-          </h2>
+    <div className={`fixed inset-0 ${targetSublistName ? 'z-[60]' : 'z-50'} flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-200`}>
+      <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-t-[28px] sm:rounded-[28px] shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[95vh] animate-in slide-in-from-bottom-6 duration-200">
+        {/* Top Header */}
+        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+              <ShoppingCart className="w-4.5 h-4.5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100 tracking-tight truncate leading-tight">
+                {isEditingExisting ? 'Editar Produto' : 'Adicionar Item à Lista'}
+              </h2>
+              {targetSublistName && (
+                <p className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 truncate mt-0.5">
+                  Sublista: {targetSublistName}
+                </p>
+              )}
+            </div>
+          </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+            aria-label="Fechar"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Modal Form Content */}
-        <div className="px-6 py-3 overflow-y-auto space-y-4.5 flex-1">
-          {/* 1. PRIORIDADE matching Screenshot */}
-          <div>
-            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-              Prioridade
-            </label>
+        <div className="px-5 py-4 overflow-y-auto space-y-4 flex-1">
+          {/* Hidden file inputs for photo upload */}
+          <input
+            type="file"
+            ref={galleryInputRef}
+            accept="image/*"
+            onChange={handleFileUpload}
+            className="hidden"
+          />
+          <input
+            type="file"
+            ref={cameraInputRef}
+            accept="image/*"
+            capture="environment"
+            onChange={handleFileUpload}
+            className="hidden"
+          />
 
-            <div className="bg-slate-100/90 dark:bg-slate-800 p-1.5 rounded-2xl flex items-center gap-1">
-              {/* FIXO */}
-              <button
-                type="button"
-                onClick={() => setPrioridade('fixo')}
-                className={`flex-1 py-2 px-1 rounded-xl text-xs font-black transition-all cursor-pointer text-center ${
-                  prioridade === 'fixo'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                }`}
-              >
-                FIXO
-              </button>
-
-              {/* NOVO */}
-              <button
-                type="button"
-                onClick={() => setPrioridade('novo')}
-                className={`flex-1 py-2 px-1 rounded-xl text-xs font-black transition-all cursor-pointer text-center ${
-                  prioridade === 'novo'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                }`}
-              >
-                NOVO
-              </button>
-
-              {/* COTAÇÃO (Highlighted like in the screenshot with rounded golden-yellow pill) */}
-              <button
-                type="button"
-                onClick={() => setPrioridade('cotacao')}
-                className={`flex-1 py-2 px-1 rounded-xl text-xs font-black transition-all cursor-pointer text-center truncate ${
-                  prioridade === 'cotacao'
-                    ? 'bg-amber-400 text-slate-950 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                }`}
-              >
-                COTAÇ...
-              </button>
-
-              {/* URGENTE */}
-              <button
-                type="button"
-                onClick={() => setPrioridade('urgente')}
-                className={`flex-1 py-2 px-1 rounded-xl text-xs font-black transition-all cursor-pointer text-center ${
-                  prioridade === 'urgente'
-                    ? 'bg-rose-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                }`}
-              >
-                URGENTE
-              </button>
-            </div>
-          </div>
-
-          {/* QUEM ESTÁ ADICIONANDO matching Screenshot */}
-          <div>
-            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-              Quem está adicionando
-            </label>
-
-            <div className="flex items-center gap-2.5 overflow-x-auto pb-1 no-scrollbar">
-              {users.map((user) => {
-                const isSelected = selectedUserId === user.id;
-                const userColor = getUserColorHex(user.cor);
-
-                return (
-                  <button
-                    key={user.id}
-                    type="button"
-                    onClick={() => setSelectedUserId(user.id)}
-                    style={{
-                      borderColor: userColor,
-                      backgroundColor: isSelected ? userColor : `${userColor}15`,
-                      color: isSelected ? '#FFFFFF' : userColor,
-                      boxShadow: isSelected ? `0 0 0 2px #FFFFFF, 0 0 0 4px ${userColor}` : undefined,
-                    }}
-                    className={`w-10 h-10 rounded-full border-2 flex items-center justify-center font-black text-sm shrink-0 transition-all active:scale-95 cursor-pointer shadow-2xs ${
-                      isSelected ? 'scale-105' : 'hover:scale-105'
-                    }`}
-                    title={`${user.nome} (${user.cargo})`}
-                  >
-                    {user.avatar || user.nome.charAt(0)}
-                  </button>
-                );
-              })}
-
-              {/* Plus (+) circle button matching Screenshot */}
-              <button
-                type="button"
-                onClick={onOpenNewUser}
-                className="w-10 h-10 rounded-full border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-blue-500 text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 flex items-center justify-center font-bold transition-all cursor-pointer shrink-0"
-                title="Novo Colaborador"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* 2. CÓDIGO DE BARRAS matching Screenshot */}
-          <div>
-            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-              2. Código de Barras
-            </label>
-            <div className="relative flex items-center">
-              <input
-                type="text"
-                value={codigoBarras}
-                onChange={(e) => setCodigoBarras(e.target.value)}
-                placeholder="Ex: 7891000100103"
-                className="w-full px-4 py-3 bg-slate-50/90 focus:bg-white dark:bg-slate-800 dark:focus:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 text-sm font-semibold text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 outline-hidden pr-11 transition-all"
-              />
-              <button
-                type="button"
-                onClick={handleScanBarcode}
-                className="absolute right-3.5 text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
-                title="Escanear Código de Barras"
-              >
-                <ScanBarcode className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
-
-          {/* 3. NOME DO PRODUTO matching Screenshot with blue border & icons */}
+          {/* Nome do Item / Produto * */}
           <div className="relative">
-            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-              3. Nome do Produto <span className="text-rose-500">*</span>
+            <label className="block text-xs font-bold text-slate-900 dark:text-slate-100 mb-1.5">
+              Nome do Item / Produto <span className="text-rose-500">*</span>
             </label>
-            <div className="relative flex items-center">
-              <input
-                ref={nameInputRef}
-                type="text"
-                required
-                value={nome}
-                onChange={(e) => {
-                  setNome(capitalizeWords(e.target.value));
-                  setSaveError(null);
-                  setShowCatalogSuggestions(true);
-                }}
-                onFocus={() => setShowCatalogSuggestions(true)}
-                onBlur={() => {
-                  setTimeout(() => setShowCatalogSuggestions(false), 160);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setShowCatalogSuggestions(false);
+            <input
+              ref={nameInputRef}
+              type="text"
+              required
+              value={nome}
+              onChange={(e) => {
+                const nextValue = capitalizeWords(e.target.value);
+                setNome(nextValue);
+                setSaveError(null);
+                setShowCatalogSuggestions(true);
+                if (!isEditingExisting && !hasManuallyToggledCatalogRef.current) {
+                  const q = normalizeCatalogText(nextValue);
+                  if (!q) {
+                    setSaveToCatalogChecked(!targetSublistName);
+                  } else {
+                    const hasMatch = catalog.some((c) => normalizeCatalogText(c.nome).includes(q));
+                    setSaveToCatalogChecked(!hasMatch);
                   }
-                }}
-                placeholder="Nome do produto ou código..."
-                className="w-full pl-4 pr-16 py-3.5 bg-white dark:bg-slate-800 rounded-2xl border-2 border-blue-500 focus:ring-4 focus:ring-blue-100 dark:focus:ring-blue-900/40 text-sm font-bold text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 outline-hidden transition-all shadow-xs"
-                autoFocus
-              />
+                }
+              }}
+              onFocus={() => setShowCatalogSuggestions(true)}
+              onBlur={() => {
+                setTimeout(() => setShowCatalogSuggestions(false), 160);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setShowCatalogSuggestions(false);
+                }
+              }}
+              placeholder="Ex: Joelho 90 Soldável 32mm Krona"
+              className="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white dark:bg-slate-800 dark:focus:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900/40 text-sm font-medium text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 outline-hidden transition-all"
+              autoFocus
+            />
 
-              {/* Barcode & Search Icons inside right side of input matching Screenshot */}
-              <div className="absolute right-3.5 flex items-center gap-1.5 text-slate-400 dark:text-slate-500">
-                <button
-                  type="button"
-                  onClick={handleScanBarcode}
-                  className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer p-0.5"
-                  title="Escanear Código de Barras com a Câmera"
-                >
-                  <BarcodeIcon className="w-4 h-4" />
-                </button>
-                <Search className="w-4 h-4 text-slate-400 dark:text-slate-500" />
-              </div>
-            </div>
-
-            {/* Autocomplete suggestions dropdown matching card aesthetic */}
+            {/* Autocomplete suggestions dropdown */}
             {showCatalogSuggestions && suggestions.length > 0 && (
-              <div className="absolute left-0 right-0 top-full mt-1 bg-white dark:bg-slate-900 rounded-2xl border border-blue-200 dark:border-slate-700 shadow-xl z-20 max-h-48 overflow-y-auto p-1.5 space-y-1">
-                <p className="text-[10px] font-bold uppercase text-slate-400 dark:text-slate-500 px-2 py-0.5">
+              <div className="absolute left-0 right-0 top-full mt-1 bg-white dark:bg-slate-900 rounded-xl border border-blue-200 dark:border-slate-700 shadow-xl z-20 max-h-[308px] overflow-y-auto p-1.5 space-y-1">
+                <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 px-2 py-0.5">
                   Sugestões da Base de Produtos:
                 </p>
                 {suggestions.map((sug) => (
@@ -586,68 +522,295 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     key={sug.id}
                     type="button"
                     onClick={() => handleSelectSuggestion(sug)}
-                    className="w-full text-left p-2 hover:bg-blue-50/80 dark:hover:bg-blue-950/50 rounded-2xl border border-slate-100 dark:border-slate-800 hover:border-blue-200 dark:hover:border-blue-700 text-xs flex items-center gap-2.5 transition-all cursor-pointer"
+                    className="w-full text-left p-2 hover:bg-blue-50/80 dark:hover:bg-blue-950/50 rounded-xl border border-slate-100 dark:border-slate-800 hover:border-blue-200 dark:hover:border-blue-700 text-xs flex items-center gap-2.5 transition-all cursor-pointer"
                   >
-                    <div className="w-8 h-8 rounded-xl border border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center bg-slate-50 dark:bg-slate-800 shrink-0 text-slate-400 dark:text-slate-500">
-                      <Camera className="w-3.5 h-3.5" />
+                    <div className="w-8 h-8 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center bg-slate-50 dark:bg-slate-800 shrink-0 text-slate-400 dark:text-slate-500 overflow-hidden">
+                      {sug.fotoUrl ? (
+                        <img src={sug.fotoUrl} alt={sug.nome} className="w-full h-full object-cover" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5" />
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <span className="font-bold text-slate-900 dark:text-slate-100 block truncate">{sug.nome}</span>
                       <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
-                        <span className="font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0.2 rounded">
+                        <span className="font-semibold text-blue-600 dark:text-blue-400">
                           {sug.marcaPadrao}
                         </span>
                         {sug.unidadePadrao && (
-                          <span>({sug.unidadePadrao})</span>
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{sug.unidadePadrao}</span>
+                          </>
                         )}
                       </div>
                     </div>
-                    <span className="w-5 h-5 rounded-full border border-emerald-500 text-emerald-600 dark:text-emerald-400 font-bold text-[10px] flex items-center justify-center shrink-0">
-                      O
-                    </span>
                   </button>
                 ))}
               </div>
             )}
           </div>
 
-          {/* 4. QUANTIDADE matching Screenshot with unit selector and minus/plus */}
+          {/* Photo Row */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                4. Quantidade
-              </label>
+            <div className="flex items-center gap-3">
+              <div className="relative w-16 h-16 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden shrink-0">
+                {fotoUrl ? (
+                  <>
+                    <img
+                      src={fotoUrl}
+                      alt="Foto do produto"
+                      className="w-full h-full object-cover"
+                    />
+                    {isUploadingPhoto && (
+                      <div className="absolute inset-0 bg-slate-900/60 flex items-center justify-center">
+                        <Loader2 className="w-4 h-4 text-white animate-spin" />
+                      </div>
+                    )}
+                    {!isUploadingPhoto && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          revokePreviewUrl();
+                          setPendingPhotoBlob(null);
+                          setPhotoError(null);
+                          setFotoUrl('');
+                        }}
+                        className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-xs cursor-pointer"
+                        title="Remover foto"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </>
+                ) : isProcessingPhoto ? (
+                  <Loader2 className="w-5 h-5 animate-spin text-blue-600 dark:text-blue-400" />
+                ) : (
+                  <Archive className="w-6 h-6 text-slate-500 dark:text-slate-400" />
+                )}
+              </div>
 
-              {/* Unit Dropdown matching "unidade(s) ⌄" */}
-              <div className="relative inline-flex items-center">
-                <select
-                  value={unidade}
-                  onChange={(e) => setUnidade(e.target.value)}
-                  className="appearance-none bg-transparent pr-5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer focus:outline-hidden"
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isUploadingPhoto || isProcessingPhoto}
+                  onClick={() => galleryInputRef.current?.click()}
+                  className="w-10 h-10 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 disabled:opacity-50 text-blue-600 dark:text-blue-400 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                  title="Selecionar foto da galeria"
+                  aria-label="Selecionar foto da galeria"
                 >
-                  {COMMON_UNITS.map((u) => (
-                    <option key={u} value={u} className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">
-                      {u}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute right-0 pointer-events-none" />
+                  <Upload className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isUploadingPhoto || isProcessingPhoto}
+                  onClick={() => setIsCameraOpen(true)}
+                  className="w-10 h-10 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 disabled:opacity-50 text-blue-600 dark:text-blue-400 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                  title="Tirar foto com a câmera"
+                  aria-label="Tirar foto com a câmera"
+                >
+                  <Camera className="w-4 h-4" />
+                </button>
+              </div>
+
+              {(isUploadingPhoto || isProcessingPhoto) && (
+                <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                  {isUploadingPhoto ? 'Enviando...' : 'Processando...'}
+                </span>
+              )}
+            </div>
+
+            {photoError && (
+              <div className="mt-2.5 p-2.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 rounded-xl space-y-2 text-xs text-rose-800 dark:text-rose-200">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  <span className="flex-1 leading-snug font-medium">{photoError}</span>
+                </div>
+                {pendingActionWithoutPhoto && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSaveAction(
+                        pendingActionWithoutPhoto.saveToCatalog,
+                        pendingActionWithoutPhoto.onlyCatalog,
+                        true
+                      )
+                    }
+                    className="w-full py-2 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    Salvar produto mesmo assim (sem foto)
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Prioridade */}
+          <div>
+            <label className="block text-xs font-bold text-slate-900 dark:text-slate-100 mb-1.5">
+              Prioridade
+            </label>
+            <div className="grid grid-cols-4 gap-2">
+              {priorityOptions.map((opt) => {
+                const isActive = prioridade === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setPrioridade(opt.value)}
+                    className={`min-h-[38px] px-2 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer text-center whitespace-nowrap ${
+                      isActive
+                        ? opt.activeClass
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Comprador */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-1.5 min-w-0 text-xs">
+                <span className="font-bold text-slate-900 dark:text-slate-100 shrink-0">
+                  Comprador
+                </span>
+                {selectedBuyer?.nome && (
+                  <>
+                    <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">•</span>
+                    <span className="text-slate-500 dark:text-slate-400 font-medium truncate">
+                      {selectedBuyer.nome}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onEditUser && selectedBuyer && (
+                  <button
+                    type="button"
+                    onClick={() => onEditUser(selectedBuyer)}
+                    className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>Editar</span>
+                  </button>
+                )}
+                {onOpenNewUser && (
+                  <button
+                    type="button"
+                    onClick={onOpenNewUser}
+                    className="h-7 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Novo</span>
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Stepper row: [ — ] [ 1 unidade ] [ + ] */}
-            <div className="bg-slate-50/90 dark:bg-slate-800 rounded-2xl p-2 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
-              {/* Minus Button */}
-              <button
-                type="button"
-                onClick={handleQuantityDecrement}
-                className="w-10 h-10 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700 flex items-center justify-center font-black text-lg transition-colors cursor-pointer shadow-2xs"
-              >
-                <Minus className="w-4 h-4" />
-              </button>
+            <div
+              className={`grid gap-1.5 ${
+                users.length <= 1
+                  ? 'grid-cols-1'
+                  : users.length === 2
+                  ? 'grid-cols-2'
+                  : users.length === 3
+                  ? 'grid-cols-3'
+                  : 'grid-cols-4'
+              }`}
+            >
+              {users.map((user) => {
+                const isSelected = selectedUserId === user.id;
+                const userColor = getUserColorHex(user.cor);
+                return (
+                  <button
+                    key={user.id}
+                    type="button"
+                    onClick={() => setSelectedUserId(user.id)}
+                    className={`min-w-0 min-h-[40px] px-1.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1 transition-all active:scale-98 cursor-pointer ${
+                      isSelected
+                        ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70'
+                    }`}
+                    title={`${user.nome} (${user.cargo})`}
+                  >
+                    {!isSelected && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: userColor }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="truncate">{getBuyerInitials(user)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-              {/* Central Value */}
-              <div className="flex items-baseline gap-2">
+          {/* Código de Barras (EAN) & Quantidade */}
+          <div className="grid grid-cols-2 gap-3">
+            {/* Código de Barras (EAN) */}
+            <div className="min-w-0">
+              <label className="block text-xs font-bold text-slate-900 dark:text-slate-100 mb-1.5 truncate">
+                Código de Barras (EAN)
+              </label>
+              <div className="relative flex items-center h-[42px]">
+                <input
+                  type="text"
+                  value={codigoBarras}
+                  onChange={(e) => setCodigoBarras(e.target.value)}
+                  placeholder="789..."
+                  className="w-full h-full pl-3 pr-9 bg-slate-50 focus:bg-white dark:bg-slate-800 dark:focus:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 text-xs font-mono tabular-nums text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 outline-hidden transition-all"
+                />
+                <button
+                  type="button"
+                  onClick={handleScanBarcode}
+                  className="absolute right-2.5 text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors cursor-pointer"
+                  title="Escanear Código de Barras"
+                  aria-label="Escanear Código de Barras"
+                >
+                  <ScanBarcode className="w-4.5 h-4.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Quantidade */}
+            <div className="min-w-0">
+              <div className="flex items-center justify-between gap-1 mb-1.5">
+                <label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Quantidade
+                </label>
+                <div className="relative inline-flex items-center">
+                  <select
+                    value={unidade}
+                    onChange={(e) => setUnidade(e.target.value)}
+                    className="appearance-none bg-transparent pr-3.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer focus:outline-hidden max-w-[76px] truncate"
+                    aria-label="Unidade"
+                  >
+                    {COMMON_UNITS.map((u) => (
+                      <option key={u} value={u} className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3 h-3 text-slate-400 dark:text-slate-500 absolute right-0 pointer-events-none" />
+                </div>
+              </div>
+              <div className="h-[42px] bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center overflow-hidden">
+                <button
+                  type="button"
+                  onClick={handleQuantityDecrement}
+                  className="w-10 h-full hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  aria-label="Diminuir quantidade"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
                 <input
                   type="number"
                   min="0"
@@ -678,148 +841,35 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                       setQuantidade(isNaN(num) ? 0 : Math.max(0, num));
                     }
                   }}
-                  className="w-16 text-center text-2xl font-black text-blue-600 dark:text-blue-400 bg-transparent outline-hidden font-mono"
+                  className="flex-1 min-w-0 h-full text-center text-sm font-black tabular-nums text-slate-900 dark:text-slate-100 bg-transparent outline-hidden"
                 />
-                <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                  {unidade.replace(/\(.*?\)/g, '').trim()}
-                </span>
-              </div>
-
-              {/* Plus Button matching Screenshot: solid blue circle with white plus */}
-              <button
-                type="button"
-                onClick={handleQuantityIncrement}
-                className="w-10 h-10 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center font-black text-lg shadow-md shadow-blue-500/30 transition-transform active:scale-95 cursor-pointer"
-              >
-                <Plus className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
-
-          {/* 6. FOTO DO PRODUTO (Opcional) matching Screenshot */}
-          <div>
-            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-              6. Foto do Produto <span className="text-slate-400 dark:text-slate-500 font-normal">(Opcional)</span>
-            </label>
-
-            <div className="flex items-center justify-between p-2.5 bg-slate-50/90 dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">
-              <div className="flex items-center gap-3 min-w-0">
-                {fotoUrl ? (
-                  <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0">
-                    <img
-                      src={fotoUrl}
-                      alt="Foto do produto"
-                      className="w-full h-full object-cover"
-                    />
-                    {isUploadingPhoto && (
-                      <div className="absolute inset-0 bg-slate-900/60 flex items-center justify-center">
-                        <Loader2 className="w-4 h-4 text-white animate-spin" />
-                      </div>
-                    )}
-                    {!isUploadingPhoto && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          revokePreviewUrl();
-                          setPendingPhotoBlob(null);
-                          setPhotoError(null);
-                          setFotoUrl('');
-                        }}
-                        className="absolute top-0 right-0 p-0.5 bg-rose-600 text-white rounded-bl cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 pl-2 flex items-center gap-1.5">
-                    {isProcessingPhoto ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400" />
-                        <span className="text-blue-600 dark:text-blue-400">Comprimindo foto...</span>
-                      </>
-                    ) : (
-                      'Nenhuma foto'
-                    )}
-                  </span>
-                )}
-                {(isUploadingPhoto || (fotoUrl && isProcessingPhoto)) && (
-                  <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    <span>{isUploadingPhoto ? 'Enviando para nuvem...' : 'Comprimindo...'}</span>
-                  </span>
-                )}
-              </div>
-
-              {/* Camera & Gallery buttons matching Screenshot */}
-              <div className="flex items-center gap-2 shrink-0">
-                {/* Hidden gallery file input */}
-                <input
-                  type="file"
-                  ref={galleryInputRef}
-                  accept="image/*"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-
-                {/* Hidden native device camera input fallback */}
-                <input
-                  type="file"
-                  ref={cameraInputRef}
-                  accept="image/*"
-                  capture="environment"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-
-                {/* Blue Camera Button - opens live camera viewfinder */}
                 <button
                   type="button"
-                  disabled={isUploadingPhoto || isProcessingPhoto}
-                  onClick={() => setIsCameraOpen(true)}
-                  className="w-10 h-10 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white flex items-center justify-center transition-colors cursor-pointer shadow-xs active:scale-95"
-                  title="Tirar foto com a câmera"
+                  onClick={handleQuantityIncrement}
+                  className="w-10 h-full hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  aria-label="Aumentar quantidade"
                 >
-                  <Camera className="w-4 h-4" />
-                </button>
-
-                {/* Gallery Button */}
-                <button
-                  type="button"
-                  disabled={isUploadingPhoto || isProcessingPhoto}
-                  onClick={() => galleryInputRef.current?.click()}
-                  className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200 flex items-center justify-center transition-colors cursor-pointer shadow-2xs active:scale-95"
-                  title="Selecionar foto da galeria"
-                >
-                  <ImageIcon className="w-4 h-4" />
+                  <Plus className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
-
-            {photoError && (
-              <div className="mt-2 p-2.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 rounded-xl space-y-2 text-xs text-rose-800 dark:text-rose-200">
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-                  <span className="flex-1 leading-snug font-medium">{photoError}</span>
-                </div>
-                {pendingActionWithoutPhoto && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleSaveAction(
-                        pendingActionWithoutPhoto.saveToCatalog,
-                        pendingActionWithoutPhoto.onlyCatalog,
-                        true
-                      )
-                    }
-                    className="w-full py-2 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition-colors cursor-pointer"
-                  >
-                    Salvar produto mesmo assim (sem foto)
-                  </button>
-                )}
-              </div>
-            )}
           </div>
+
+          {/* Checkbox: Salvar também na base de Produtos */}
+          <label className="flex items-center gap-2.5 cursor-pointer select-none pt-0.5">
+            <input
+              type="checkbox"
+              checked={saveToCatalogChecked}
+              onChange={(e) => {
+                hasManuallyToggledCatalogRef.current = true;
+                setSaveToCatalogChecked(e.target.checked);
+              }}
+              className="w-4 h-4 rounded accent-blue-600 cursor-pointer shrink-0"
+            />
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              Salvar também na base de Produtos
+            </span>
+          </label>
 
           {saveError && (
             <div className="p-2.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 rounded-xl flex items-start gap-2 text-xs text-rose-800 dark:text-rose-200">
@@ -828,115 +878,43 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             </div>
           )}
 
-          {isEditingExisting ? (
-            <div className="space-y-2.5 pt-1 pb-2">
-              <button
-                type="button"
-                disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
-                onClick={() => handleSaveAction(false)}
-                className="w-full py-4 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-black text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-blue-500/25 active:scale-98 cursor-pointer"
-              >
-                {isUploadingPhoto ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    <span>Enviando foto para o Storage...</span>
-                  </>
-                ) : isSaving ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    <span>Salvando alteração...</span>
-                  </>
-                ) : (
-                  <>
-                    <Check className="w-5 h-5 stroke-[2.5]" />
-                    <span>Salvar Alteração</span>
-                  </>
-                )}
-              </button>
+          {/* Footer Buttons: [ Cancelar ] [ ✔ Adicionar Item ] */}
+          <div className="grid grid-cols-2 gap-3 pt-1 pb-1">
+            <button
+              type="button"
+              disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
+              onClick={onClose}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-700 dark:text-slate-200 font-bold text-sm flex items-center justify-center transition-colors cursor-pointer"
+            >
+              Cancelar
+            </button>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
-                  onClick={onClose}
-                  className="py-2.5 px-3 rounded-2xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs flex items-center justify-center transition-all cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
-                  onClick={() => handleSaveAction(true)}
-                  className="py-2.5 px-3 rounded-2xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                >
-                  <Database className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
-                  <span>Salvar e Atualizar Base</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <>
-              {/* Action Row: [ ≡+ Salvar na Lista ] [ 🗄️ Salvar na Base ] */}
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <button
-                  type="button"
-                  disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
-                  onClick={() => handleSaveAction(false)}
-                  className="py-3 px-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer"
-                >
-                  {isUploadingPhoto || isSaving ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <ListPlus className="w-4 h-4" />
-                  )}
-                  <span>
-                    {isUploadingPhoto ? 'Enviando...' : isSaving ? 'Salvando...' : 'Salvar na Lista'}
+            <button
+              type="button"
+              disabled={isSaving || isUploadingPhoto || isProcessingPhoto || !nome.trim()}
+              onClick={() => handleSaveAction(saveToCatalogChecked)}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-500/70 dark:disabled:bg-blue-700/50 text-white font-bold text-sm flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-98 cursor-pointer disabled:cursor-not-allowed"
+            >
+              {isUploadingPhoto ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>Enviando...</span>
+                </>
+              ) : isSaving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-4 h-4 stroke-[2.5] shrink-0" />
+                  <span className="truncate">
+                    {isEditingExisting ? 'Salvar Alteração' : 'Adicionar Item'}
                   </span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
-                  onClick={() => handleSaveAction(true, true)}
-                  className="py-3 px-3 rounded-2xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all shadow-2xs cursor-pointer"
-                >
-                  {isSaving ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-slate-600 dark:text-slate-300" />
-                  ) : (
-                    <Database className="w-4 h-4 text-slate-600 dark:text-slate-300" />
-                  )}
-                  <span>{isSaving ? 'Salvando...' : 'Salvar na Base'}</span>
-                </button>
-              </div>
-
-              {/* Bottom Primary Button matching Screenshot: [ ✔ Salvar na Lista e na Base de Dados ] */}
-              <div className="pt-1 pb-2">
-                <button
-                  type="button"
-                  disabled={isSaving || isUploadingPhoto || isProcessingPhoto}
-                  onClick={() => handleSaveAction(true)}
-                  className="w-full py-4 px-4 rounded-2xl bg-[#5984e8] hover:bg-blue-600 disabled:opacity-60 text-white font-black text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-blue-500/25 active:scale-98 cursor-pointer"
-                >
-                  {isUploadingPhoto ? (
-                    <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                      <span>Enviando foto para o Storage...</span>
-                    </>
-                  ) : isSaving ? (
-                    <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                      <span>Salvando na Lista e na Base...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Check className="w-5 h-5 stroke-[2.5]" />
-                      <span>Salvar na Lista e na Base de Dados</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </>
-          )}
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </div>
 

@@ -121,6 +121,52 @@
         }
       },
       "required": ["id", "nome", "marcaPadrao", "unidadePadrao"]
+    },
+    "Sublist": {
+      "title": "Sublist",
+      "description": "Snapshot independente de uma lista principal com expiração automática (TTL 45 dias)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "parentListId": { "type": "string" },
+        "parentListNome": { "type": "string" },
+        "parentListFabrica": { "type": "string" },
+        "nome": { "type": "string", "maxLength": 120 },
+        "itemCount": { "type": "number" },
+        "incluirComprados": { "type": "boolean" },
+        "criadoPor": { "type": "object" },
+        "ownerUid": { "type": "string" },
+        "criadoEm": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Firestore Timestamp usado na política de TTL (+45 dias)" },
+        "expiresAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "parentListId", "nome", "itemCount", "criadoEm", "expiresAt", "expiresAtIso"]
+    },
+    "SublistItem": {
+      "title": "SublistItem",
+      "description": "Cópia independente de um produto dentro de uma sublista com TTL próprio de 45 dias",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "sublistId": { "type": "string" },
+        "parentListId": { "type": "string" },
+        "originalProductId": { "type": "string" },
+        "nome": { "type": "string" },
+        "marca": { "type": "string" },
+        "unidade": { "type": "string" },
+        "quantidade": { "type": "number" },
+        "prioridade": { "type": "string", "enum": ["fixo", "novo", "cotacao", "urgente"] },
+        "status": { "type": "string", "enum": ["pendente", "comprado"] },
+        "observacao": { "type": "string" },
+        "codigoBarras": { "type": "string" },
+        "fotoUrl": { "type": "string" },
+        "criadoPor": { "type": "object" },
+        "criadoEm": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Firestore Timestamp usado na política de TTL (+45 dias)" },
+        "expiresAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sublistId", "parentListId", "originalProductId", "nome", "quantidade", "prioridade", "status", "expiresAt", "expiresAtIso"]
     }
   },
   "firestore": {
@@ -147,6 +193,14 @@
     "/catalog/{catalogId}": {
       "schema": { "$ref": "CatalogProduct" },
       "description": "Catálogo base de produtos pré-cadastrados para agilizar lançamento"
+    },
+    "/lists/{listId}/sublists/{sublistId}": {
+      "schema": { "$ref": "Sublist" },
+      "description": "Sublistas salvas dentro de cada lista principal com validade de 45 dias (TTL em expiresAt)"
+    },
+    "/lists/{listId}/sublists/{sublistId}/sublist_items/{itemId}": {
+      "schema": { "$ref": "SublistItem" },
+      "description": "Itens independentes pertencentes a uma sublista com validade de 45 dias (TTL em expiresAt)"
     }
   }
 }

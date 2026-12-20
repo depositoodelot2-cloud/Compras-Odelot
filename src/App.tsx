@@ -9,6 +9,8 @@ import {
   CatalogProduct,
   Priority,
   SelectedSupplierAllocation,
+  SublistRecord,
+  SublistItemRecord,
 } from './types';
 import {
   initializeStorage,
@@ -52,12 +54,24 @@ import { PriorityFilters } from './components/PriorityFilters';
 import { ProductCard, EmptyState } from './components/ProductCard';
 import { ProductModal } from './components/ProductModal';
 import { ManageListsModal } from './components/ManageListsModal';
+import { SublistsModal } from './components/SublistsModal';
+import {
+  subscribeToSublists,
+  fetchSublistItems,
+  getCachedSublistItems,
+  saveSublistItem,
+  deleteSublistItem,
+  deleteSublistItemsBatch,
+  clearSublistItems,
+  getDaysRemaining,
+} from './services/sublistsService';
 import { CatalogModal } from './components/CatalogModal';
 import { AdminModal } from './components/AdminModal';
 import { QuotesView } from './components/QuotesView';
+import { DashboardView } from './components/DashboardView';
 import { SupplierPortalView } from './components/SupplierPortalView';
 import { PrintQuoteModal } from './components/PrintQuoteModal';
-import { BottomNav } from './components/BottomNav';
+import { BottomNav, AppTab } from './components/BottomNav';
 import { UserSwitchModal } from './components/UserSwitchModal';
 import { decodePortalPayload, capitalizeWords, resolveProductImage, mergeQuoteItems, getProductManualAllocations, getPendingListProducts } from './utils';
 import { LoginView } from './components/LoginView';
@@ -157,7 +171,7 @@ export default function App() {
 
   // Determina a aba inicial: sempre abre na tela LISTA ao abrir o app (nova sessão/início),
   // mas em caso de refresh (F5/recarregamento da página), permanece na tela em que estava.
-  const [currentTab, setCurrentTab] = useState<'lista' | 'cotacoes'>(() => {
+  const [currentTab, setCurrentTab] = useState<AppTab>(() => {
     if (typeof window === 'undefined') return 'lista';
 
     // 1. Detecta se o carregamento atual foi um REFRESH da página
@@ -176,6 +190,9 @@ export default function App() {
     // Se for REFRESH da página: permanece na página em que o usuário estava
     if (isPageReload) {
       const hash = window.location.hash.toLowerCase();
+      if (hash.includes('dashboard')) {
+        return 'dashboard';
+      }
       if (
         hash.includes('cotacoes') ||
         hash.includes('disputa') ||
@@ -185,12 +202,12 @@ export default function App() {
       ) {
         return 'cotacoes';
       }
-      if (sessionTab === 'cotacoes' || sessionTab === 'lista') {
-        return sessionTab as 'lista' | 'cotacoes';
+      if (sessionTab === 'cotacoes' || sessionTab === 'lista' || sessionTab === 'dashboard') {
+        return sessionTab as AppTab;
       }
       const saved = getLocal<string>(STORAGE_KEYS.CURRENT_TAB, '');
-      if (saved === 'cotacoes' || saved === 'lista') {
-        return saved as 'lista' | 'cotacoes';
+      if (saved === 'cotacoes' || saved === 'lista' || saved === 'dashboard') {
+        return saved as AppTab;
       }
     }
 
@@ -206,7 +223,7 @@ export default function App() {
     return 'lista';
   });
 
-  const handleSelectTab = (tab: 'lista' | 'cotacoes') => {
+  const handleSelectTab = (tab: AppTab) => {
     setCurrentTab(tab);
     setLocal(STORAGE_KEYS.CURRENT_TAB, tab);
     try {
@@ -216,6 +233,8 @@ export default function App() {
       if (tab === 'cotacoes') {
         const subTab = getLocal<string>(STORAGE_KEYS.QUOTES_SUBTAB, 'disputa');
         window.location.hash = `#cotacoes/${subTab}`;
+      } else if (tab === 'dashboard') {
+        window.location.hash = '#dashboard';
       } else {
         window.location.hash = '#lista';
       }
@@ -267,6 +286,16 @@ export default function App() {
   const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
   const [productToDelete, setProductToDelete] = useState<ProductItem | null>(null);
   const [isManageListsOpen, setIsManageListsOpen] = useState(false);
+  const [isSublistsModalOpen, setIsSublistsModalOpen] = useState(false);
+  const [sublists, setSublists] = useState<SublistRecord[]>([]);
+  const [activeSublistId, setActiveSublistId] = useState<string | null>(null);
+  const [activeSublistItems, setActiveSublistItems] = useState<SublistItemRecord[]>([]);
+  const manualSublistChoiceForListRef = useRef<string | null>(null);
+  const sublistAutoSelectStartedAtRef = useRef<number>(0);
+  const justCreatedSublistIdRef = useRef<string | null>(null);
+  const [isLoadingActiveSublist, setIsLoadingActiveSublist] = useState(false);
+  const [isConfirmingClearActiveSublist, setIsConfirmingClearActiveSublist] = useState(false);
+  const [isClearingActiveSublist, setIsClearingActiveSublist] = useState(false);
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<'usuarios' | 'fornecedores' | 'planilhas' | 'catalogo'>('usuarios');
@@ -323,6 +352,85 @@ export default function App() {
     list: PurchaseList;
     isOrder?: boolean;
   } | null>(null);
+
+  // Subscribe to Sublists scoped strictly to the active main list and auto-select the newest created sublista
+  useEffect(() => {
+    manualSublistChoiceForListRef.current = null;
+    sublistAutoSelectStartedAtRef.current = Date.now();
+    justCreatedSublistIdRef.current = null;
+    setActiveSublistId(null);
+    setActiveSublistItems([]);
+    if (!activeListId) {
+      setSublists([]);
+      return;
+    }
+    const unsub = subscribeToSublists(activeListId, (items) => {
+      setSublists(items);
+      if (items.length === 0) return;
+      if (justCreatedSublistIdRef.current && items.some((s) => s.id === justCreatedSublistIdRef.current)) {
+        justCreatedSublistIdRef.current = null;
+      }
+      if (manualSublistChoiceForListRef.current === activeListId) return;
+      const withinInitialWindow = Date.now() - sublistAutoSelectStartedAtRef.current < 5000;
+      setActiveSublistId((prev) => {
+        if (!prev) return items[0].id;
+        if (withinInitialWindow && items[0].id !== prev) return items[0].id;
+        return prev;
+      });
+    });
+    return () => {
+      unsub();
+    };
+  }, [activeListId]);
+
+  // If the selected sublista is deleted or expires, fall back cleanly to the newest remaining sublista (or main list)
+  useEffect(() => {
+    if (!activeSublistId) return;
+    if (sublists.some((s) => s.id === activeSublistId)) return;
+    if (justCreatedSublistIdRef.current === activeSublistId) return;
+    if (sublists.length > 0) {
+      setActiveSublistId(sublists[0].id);
+    } else {
+      setActiveSublistId(null);
+      setActiveSublistItems([]);
+    }
+  }, [activeSublistId, sublists]);
+
+  // Load items of the selected sublista instantaneously from cache, refreshing in parallel in the background
+  useEffect(() => {
+    if (!activeListId || !activeSublistId) {
+      setActiveSublistItems([]);
+      setIsLoadingActiveSublist(false);
+      return;
+    }
+    let cancelled = false;
+    const cached = getCachedSublistItems(activeListId, activeSublistId);
+    if (cached !== null) {
+      setActiveSublistItems(cached);
+      setIsLoadingActiveSublist(false);
+    } else {
+      setActiveSublistItems([]);
+      setIsLoadingActiveSublist(true);
+    }
+    fetchSublistItems(activeListId, activeSublistId, (partial) => {
+      if (!cancelled && cached === null) {
+        setActiveSublistItems(partial);
+        setIsLoadingActiveSublist(false);
+      }
+    })
+      .then((items) => {
+        if (!cancelled) setActiveSublistItems(items);
+      })
+      .catch(() => {
+        if (!cancelled && cached === null) setActiveSublistItems([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingActiveSublist(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeListId, activeSublistId]);
 
   // Initialize Storage & Firebase Subscriptions
   useEffect(() => {
@@ -766,7 +874,13 @@ export default function App() {
   useEffect(() => {
     const handleHashChange = () => {
       const hash = window.location.hash.toLowerCase();
-      if (
+      if (hash.includes('dashboard')) {
+        setCurrentTab('dashboard');
+        setLocal(STORAGE_KEYS.CURRENT_TAB, 'dashboard');
+        try {
+          sessionStorage.setItem('app_session_current_tab', 'dashboard');
+        } catch {}
+      } else if (
         hash.includes('cotacoes') ||
         hash.includes('disputa') ||
         hash.includes('pedidos') ||
@@ -1188,23 +1302,70 @@ export default function App() {
     return getPendingListProducts(products, activeList?.id);
   }, [products, activeList?.id]);
 
+  // Currently selected sublista (when user picks one in the Sublistas dropdown)
+  const activeSublist = useMemo(() => {
+    if (!activeSublistId) return null;
+    return sublists.find((s) => s.id === activeSublistId) || null;
+  }, [activeSublistId, sublists]);
 
-  // Priority counts for the active list
+  // Only the newest (latest created) sublista of the active list can be edited; older ones are read-only
+  const latestSublistId = sublists[0]?.id || null;
+  const isActiveSublistReadOnly = Boolean(
+    activeSublist && latestSublistId && activeSublist.id !== latestSublistId
+  );
+
+  useEffect(() => {
+    if (isActiveSublistReadOnly && selectedProductIds.size > 0) {
+      setSelectedProductIds(new Set());
+      setRangeAnchorId(null);
+      setIsRangeMode(false);
+    }
+  }, [isActiveSublistReadOnly, selectedProductIds.size]);
+
+  // Products currently displayed on the Lista de Compras screen (main list or selected sublista)
+  const displayedListProducts = useMemo<ProductItem[]>(() => {
+    if (!activeSublist) return currentListProducts;
+    return activeSublistItems.map((it) => ({
+      id: it.id,
+      listaId: activeList?.id || it.parentListId,
+      nome: it.nome,
+      marca: it.marca,
+      unidade: it.unidade,
+      quantidade: it.quantidade,
+      prioridade: it.prioridade,
+      criadoPor: it.criadoPor,
+      criadoEm: it.criadoEm,
+      status: it.status,
+      observacao: it.observacao,
+      codigoBarras: it.codigoBarras,
+      fotoUrl: it.fotoUrl,
+      fornecedorEscolhidoId: it.fornecedorEscolhidoId,
+      fornecedorEscolhidoNome: it.fornecedorEscolhidoNome,
+      isManualSelection: it.isManualSelection,
+      manualSelectionTimestamp: it.manualSelectionTimestamp,
+      manualSelectionPrice: it.manualSelectionPrice,
+      manualSelectionUser: it.manualSelectionUser,
+      quantidadePedido: it.quantidadePedido,
+      fornecedoresSelecionados: it.fornecedoresSelecionados,
+    }));
+  }, [activeSublist, activeSublistItems, activeList?.id, currentListProducts]);
+
+  // Priority counts for the currently displayed list or sublista
   const priorityCounts = useMemo(() => {
     const counts = {
-      total: currentListProducts.length,
+      total: displayedListProducts.length,
       fixo: 0,
       novo: 0,
       cotacao: 0,
       urgente: 0,
     };
-    currentListProducts.forEach((p) => {
+    displayedListProducts.forEach((p) => {
       if (counts[p.prioridade] !== undefined) {
         counts[p.prioridade]++;
       }
     });
     return counts;
-  }, [currentListProducts]);
+  }, [displayedListProducts]);
 
   // Purchased items for the active list (history)
   const purchasedListProducts = useMemo(() => {
@@ -1214,7 +1375,7 @@ export default function App() {
 
   // Filtered products based on search, priority, and creator (sorted alphabetically)
   const filteredProducts = useMemo(() => {
-    return currentListProducts
+    return displayedListProducts
       .filter((p) => {
         // Priority filter
         if (selectedPriority !== 'total' && p.prioridade !== selectedPriority) {
@@ -1242,7 +1403,7 @@ export default function App() {
           numeric: true,
         })
       );
-  }, [currentListProducts, selectedPriority, selectedUserId, searchTerm]);
+  }, [displayedListProducts, selectedPriority, selectedUserId, searchTerm]);
 
   // Reset multi-selection when switching lists
   useEffect(() => {
@@ -1251,11 +1412,12 @@ export default function App() {
     setIsRangeMode(false);
   }, [activeList?.id]);
 
-  // Keep selectedProductIds synced with active pending items in current list
+  // Keep selectedProductIds synced with active pending items in current list or active sublista
   useEffect(() => {
+    if (activeSublist && isLoadingActiveSublist) return;
     setSelectedProductIds((prev) => {
       if (prev.size === 0) return prev;
-      const validIds = new Set(currentListProducts.map((p) => p.id));
+      const validIds = new Set(displayedListProducts.map((p) => p.id));
       let changed = false;
       const next = new Set<string>();
       prev.forEach((id) => {
@@ -1267,7 +1429,7 @@ export default function App() {
       });
       return changed ? next : prev;
     });
-  }, [currentListProducts]);
+  }, [displayedListProducts, activeSublist, isLoadingActiveSublist]);
 
   // Cleanup undo timer on unmount
   useEffect(() => {
@@ -1287,8 +1449,8 @@ export default function App() {
     filteredProducts.length > 0 && visibleSelectedCount === filteredProducts.length;
 
   const selectedPendingItems = useMemo(
-    () => currentListProducts.filter((p) => selectedProductIds.has(p.id)),
-    [currentListProducts, selectedProductIds]
+    () => displayedListProducts.filter((p) => selectedProductIds.has(p.id)),
+    [displayedListProducts, selectedProductIds]
   );
 
   const isSelectionMode = selectedPendingItems.length > 0 || isRangeMode;
@@ -1817,9 +1979,36 @@ export default function App() {
     const targetItems = selectedPendingItems;
     if (targetItems.length === 0) return;
 
-    const originals = targetItems.map((p) => ({ ...p }));
     const targetIdsList = targetItems.map((p) => p.id);
     const targetIds = new Set(targetIdsList);
+
+    // If viewing an independent sublista, delete strictly from that sublista without touching the main list or catalog
+    if (activeSublist && activeList?.id) {
+      if (isActiveSublistReadOnly) {
+        setIsBatchRemoveConfirmOpen(false);
+        setPurchaseToastMessage('Apenas a última sublista criada pode ser editada.');
+        setTimeout(() => setPurchaseToastMessage(null), 3500);
+        return;
+      }
+      const remainingItems = activeSublistItems.filter((it) => !targetIds.has(it.id));
+      const nextCount = remainingItems.length;
+      setActiveSublistItems(remainingItems);
+      setSublists((prev) =>
+        prev.map((s) => (s.id === activeSublist.id ? { ...s, itemCount: nextCount } : s))
+      );
+      handleClearSelection();
+      setIsBatchRemoveConfirmOpen(false);
+      await deleteSublistItemsBatch(activeList.id, activeSublist.id, targetIdsList, nextCount);
+      setPurchaseToastMessage(
+        `${targetIdsList.length} ${targetIdsList.length === 1 ? 'item excluído' : 'itens excluídos'} da sublista "${activeSublist.nome}".`
+      );
+      setTimeout(() => {
+        setPurchaseToastMessage((curr) => (curr && curr.includes(activeSublist.nome) ? null : curr));
+      }, 3500);
+      return;
+    }
+
+    const originals = targetItems.map((p) => ({ ...p }));
     const remainingProducts = products.filter((p) => !targetIds.has(p.id));
 
     setProducts(remainingProducts);
@@ -2403,8 +2592,90 @@ export default function App() {
     item: CatalogProduct,
     quantidade: number = 1,
     prioridade?: Priority,
-    targetListId?: string
+    targetListId?: string,
+    targetSublist?: SublistRecord | null
   ): Promise<boolean> => {
+    const resolvedSublist = targetSublist !== undefined
+      ? targetSublist
+      : (activeSublist && !targetListId ? activeSublist : null);
+
+    // If a sublista is targeted (or currently displayed without explicit main-list target), add/update strictly inside it
+    if (resolvedSublist) {
+      const targetParentId = resolvedSublist.parentListId || targetListId || activeList?.id || '';
+      if (
+        targetParentId === activeList?.id &&
+        latestSublistId &&
+        resolvedSublist.id !== latestSublistId
+      ) {
+        setPurchaseToastMessage('Apenas a última sublista criada pode ser editada.');
+        setTimeout(() => setPurchaseToastMessage(null), 3500);
+        return false;
+      }
+      const cleanItemName = capitalizeWords(item.nome.trim());
+      const cleanBarcode = (item.codigoBarras || '').trim();
+      const parentListId = resolvedSublist.parentListId || targetListId || activeList?.id || '';
+      const isSameAsActive = Boolean(activeSublist && activeSublist.id === resolvedSublist.id);
+
+      const currentItems = isSameAsActive
+        ? activeSublistItems
+        : await fetchSublistItems(parentListId, resolvedSublist.id).catch(
+            () => getCachedSublistItems(parentListId, resolvedSublist.id) || []
+          );
+
+      const existingSub = currentItems.find((p) => {
+        const matchName = p.nome && p.nome.trim().toLowerCase() === cleanItemName.toLowerCase();
+        const matchBarcode = Boolean(cleanBarcode && p.codigoBarras && p.codigoBarras.trim() === cleanBarcode);
+        return Boolean(matchName || matchBarcode);
+      });
+      const baseCount = Math.max(currentItems.length, resolvedSublist.itemCount || 0);
+      const nextCount = existingSub ? baseCount : baseCount + 1;
+      const targetParentList = lists.find((l) => l.id === parentListId) || activeList;
+
+      const saved = await saveSublistItem({
+        sublist: resolvedSublist,
+        itemData: {
+          listaId: parentListId,
+          nome: cleanItemName,
+          marca: existingSub?.marca || item.marcaPadrao || targetParentList?.fabrica || 'Geral',
+          unidade: existingSub?.unidade || item.unidadePadrao || 'unidade(s)',
+          quantidade: existingSub ? (Number(existingSub.quantidade) || 0) + (quantidade || 1) : (quantidade || 1),
+          prioridade: existingSub?.prioridade || prioridade || item.prioridadePadrao || 'cotacao',
+          criadoPor: existingSub?.criadoPor || {
+            id: currentUser?.id || 'admin',
+            nome: currentUser?.nome || 'Usuário',
+            cargo: currentUser?.cargo || 'Colaborador',
+            avatar: currentUser?.avatar || (currentUser?.nome || 'U').charAt(0).toUpperCase(),
+            cor: currentUser?.cor || '#2563eb',
+          },
+          status: 'pendente',
+          observacao: existingSub?.observacao || '',
+          codigoBarras: existingSub?.codigoBarras || cleanBarcode,
+          fotoUrl: existingSub?.fotoUrl || item.fotoUrl || '',
+        },
+        existingItem: existingSub || null,
+        currentUser: currentUser!,
+        nextItemCount: nextCount,
+      });
+
+      if (isSameAsActive) {
+        setActiveSublistItems((prev) =>
+          existingSub ? prev.map((it) => (it.id === saved.id ? saved : it)) : [saved, ...prev]
+        );
+      }
+      if (parentListId === activeList?.id) {
+        setSublists((prev) =>
+          prev.map((s) => (s.id === resolvedSublist.id ? { ...s, itemCount: nextCount } : s))
+        );
+      }
+      setPurchaseToastMessage(
+        existingSub
+          ? `"${cleanItemName}" atualizado na sublista "${resolvedSublist.nome}".`
+          : `"${cleanItemName}" adicionado à sublista "${resolvedSublist.nome}".`
+      );
+      setTimeout(() => setPurchaseToastMessage(null), 3500);
+      return true;
+    }
+
     const listIdToUse = targetListId || activeList?.id || activeListId || lists[0]?.id || '';
     if (!listIdToUse) {
       setPurchaseToastMessage('Selecione ou crie uma lista de compras antes de adicionar itens.');
@@ -2778,6 +3049,18 @@ export default function App() {
                 onSelectList={handleSelectActiveList}
                 onSetPrincipalList={handleSetPrincipalList}
                 onManageLists={() => setIsManageListsOpen(true)}
+                onOpenSublists={() => setIsSublistsModalOpen(true)}
+                sublistsCount={sublists.length}
+                sublists={sublists}
+                activeSublistId={activeSublistId}
+                onSelectSublist={(id) => {
+                  manualSublistChoiceForListRef.current = activeListId;
+                  justCreatedSublistIdRef.current = null;
+                  setActiveSublistId(id);
+                  setSelectedProductIds(new Set());
+                  setRangeAnchorId(null);
+                  setIsRangeMode(false);
+                }}
                 searchTerm={searchTerm}
                 onSearchChange={setSearchTerm}
                 selectedPriority={selectedPriority}
@@ -2826,14 +3109,30 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+              ) : activeSublist && isLoadingActiveSublist ? (
+                <div className="px-4 py-16 flex flex-col items-center justify-center gap-2 text-slate-500 dark:text-slate-400">
+                  <RefreshCw className="w-6 h-6 animate-spin text-indigo-600 dark:text-indigo-400" />
+                  <span className="text-xs font-bold">Carregando sublista...</span>
+                </div>
               ) : filteredProducts.length === 0 ? (
-                <EmptyState
-                  onOpenCatalog={() => setIsCatalogOpen(true)}
-                  onOpenNewProduct={() => {
-                    setEditingProduct(null);
-                    setIsProductModalOpen(true);
-                  }}
-                />
+                isActiveSublistReadOnly ? (
+                  <div className="px-6 py-16 text-center space-y-2 text-slate-500 dark:text-slate-400">
+                    <p className="text-sm font-black text-slate-700 dark:text-slate-200">
+                      Sublista somente leitura
+                    </p>
+                    <p className="text-xs leading-relaxed">
+                      Nenhum produto nesta sublista antiga. Apenas a última sublista criada pode ser editada.
+                    </p>
+                  </div>
+                ) : (
+                  <EmptyState
+                    onOpenCatalog={() => setIsCatalogOpen(true)}
+                    onOpenNewProduct={() => {
+                      setEditingProduct(null);
+                      setIsProductModalOpen(true);
+                    }}
+                  />
+                )
               ) : (
                 <div className="w-full px-3.5 sm:px-4 py-2 space-y-2">
                   {filteredProducts.map((product, idx) => (
@@ -2842,6 +3141,7 @@ export default function App() {
                       product={product}
                       index={idx}
                       users={users}
+                      readOnly={isActiveSublistReadOnly}
                       isSelected={selectedProductIds.has(product.id)}
                       isRangeAnchor={isRangeMode && rangeAnchorId === product.id}
                       onCheckboxPointerDown={handleCheckboxPointerDown}
@@ -2852,10 +3152,14 @@ export default function App() {
                       onToggleStatus={handleToggleProductStatus}
                       onConfirmPurchase={handleConfirmPurchase}
                       onEdit={(prod) => {
+                        if (isActiveSublistReadOnly) return;
                         setEditingProduct(prod);
                         setIsProductModalOpen(true);
                       }}
-                      onDelete={() => setProductToDelete(product)}
+                      onDelete={() => {
+                        if (isActiveSublistReadOnly) return;
+                        setProductToDelete(product);
+                      }}
                     />
                   ))}
                 </div>
@@ -2864,8 +3168,8 @@ export default function App() {
 
             </div>
 
-            {/* Floating Action Button (+) - hidden while batch selection bar is open */}
-            {!isSelectionMode && (
+            {/* Floating Action Button (+) - hidden while batch selection bar is open or viewing a read-only older sublista */}
+            {!isSelectionMode && !isActiveSublistReadOnly && (
               <button
                 onClick={() => {
                   if (lists.length === 0) {
@@ -2883,7 +3187,7 @@ export default function App() {
             )}
 
             {/* Fixed Multi-Selection Action Bar */}
-            {isSelectionMode && (
+            {isSelectionMode && !isActiveSublistReadOnly && (
               <BatchSelectionBar
                 selectedCount={selectedPendingItems.length}
                 visibleCount={filteredProducts.length}
@@ -2891,6 +3195,7 @@ export default function App() {
                 hasRangeAnchor={Boolean(
                   rangeAnchorId && filteredProducts.some((p) => p.id === rangeAnchorId)
                 )}
+                targetSublistName={activeSublist?.nome || null}
                 onToggleRangeMode={() => setIsRangeMode((prev) => !prev)}
                 onInvertSelection={handleInvertVisibleSelection}
                 onRequestRemove={() => setIsBatchRemoveConfirmOpen(true)}
@@ -2908,6 +3213,19 @@ export default function App() {
               activeListId={activeList?.id || ''}
               onSelectList={handleSelectActiveList}
               onManageLists={() => setIsManageListsOpen(true)}
+              sublists={sublists}
+              activeSublistId={activeSublistId}
+              onSelectSublist={(id) => {
+                manualSublistChoiceForListRef.current = activeListId;
+                justCreatedSublistIdRef.current = null;
+                setActiveSublistId(id);
+                setSelectedProductIds(new Set());
+                setRangeAnchorId(null);
+                setIsRangeMode(false);
+              }}
+              onOpenSublists={() => setIsSublistsModalOpen(true)}
+              sublistProducts={activeSublist ? displayedListProducts : null}
+              isLoadingSublist={isLoadingActiveSublist}
               products={products}
               suppliers={suppliers}
               quotes={quotes}
@@ -2938,7 +3256,35 @@ export default function App() {
           </div>
         )}
 
-        {/* Bottom Navigation matching Screenshot 1 & 3 */}
+        {/* VIEW 3: TAB DASHBOARD EXECUTIVO */}
+        {currentTab === 'dashboard' && (
+          <div className="flex-1 flex flex-col min-h-0 w-full overflow-hidden relative">
+            <DashboardView
+              lists={lists}
+              products={products}
+              suppliers={suppliers}
+              quotes={quotes}
+              activeListId={activeList?.id || activeListId || ''}
+              activeSublistId={activeSublistId}
+              activeSublistName={activeSublist?.nome || null}
+              onRefreshQuotes={handleRefreshQuotes}
+              onOpenQuotesForTarget={(targetListId, targetSublistId) => {
+                if (targetListId && targetListId !== activeListId) {
+                  handleSelectActiveList(targetListId);
+                }
+                if (targetSublistId) {
+                  manualSublistChoiceForListRef.current = targetListId || activeListId;
+                  justCreatedSublistIdRef.current = null;
+                  setTimeout(() => setActiveSublistId(targetSublistId), 60);
+                }
+                handleSelectTab('cotacoes');
+              }}
+              onGoToLista={() => handleSelectTab('lista')}
+            />
+          </div>
+        )}
+
+        {/* Bottom Navigation */}
         <BottomNav
           currentTab={currentTab}
           onSelectTab={handleSelectTab}
@@ -2954,14 +3300,76 @@ export default function App() {
               setIsProductModalOpen(false);
               setEditingProduct(null);
             }}
-            onSave={handleSaveProduct}
+            onSave={async (productData, saveToCatalog, pendingPhotoBlob) => {
+              if (activeSublist) {
+                if (isActiveSublistReadOnly) {
+                  setPurchaseToastMessage('Apenas a última sublista criada pode ser editada.');
+                  setTimeout(() => setPurchaseToastMessage(null), 3500);
+                  return;
+                }
+                const existing = editingProduct
+                  ? activeSublistItems.find((it) => it.id === editingProduct.id) || null
+                  : null;
+                const nextCount = existing ? activeSublistItems.length : activeSublistItems.length + 1;
+                const saved = await saveSublistItem({
+                  sublist: activeSublist,
+                  itemData: productData,
+                  existingItem: existing,
+                  currentUser,
+                  nextItemCount: nextCount,
+                });
+                setActiveSublistItems((prev) =>
+                  existing ? prev.map((it) => (it.id === saved.id ? saved : it)) : [saved, ...prev]
+                );
+                if (saveToCatalog) {
+                  const existingCatalogItem = catalogRef.current.find(
+                    (c) => c.nome.toLowerCase().trim() === saved.nome.toLowerCase().trim()
+                  );
+                  const catId = existingCatalogItem?.id || `cat-${Date.now()}`;
+                  let catalogFotoUrl = saved.fotoUrl || '';
+                  if (pendingPhotoBlob) {
+                    try {
+                      catalogFotoUrl = await uploadImageBlobToStorage(`catalogo/${catId}.webp`, pendingPhotoBlob);
+                    } catch {
+                      catalogFotoUrl = saved.fotoUrl || '';
+                    }
+                  }
+                  await handleSaveToCatalog({
+                    id: catId,
+                    nome: saved.nome,
+                    marcaPadrao: saved.marca || activeList?.fabrica || 'Geral',
+                    unidadePadrao: saved.unidade,
+                    fabricaSugerida: activeList?.fabrica || 'Geral',
+                    prioridadePadrao: saved.prioridade,
+                    codigoBarras: saved.codigoBarras,
+                    fotoUrl: catalogFotoUrl,
+                  });
+                }
+                setPurchaseToastMessage(
+                  existing
+                    ? saveToCatalog
+                      ? `"${saved.nome}" atualizado na sublista e na base de produtos!`
+                      : `"${saved.nome}" atualizado na sublista!`
+                    : saveToCatalog
+                      ? `"${saved.nome}" salvo na sublista e na base de produtos!`
+                      : `"${saved.nome}" salvo na sublista!`
+                );
+                setTimeout(() => {
+                  setPurchaseToastMessage(null);
+                }, 3000);
+                return;
+              }
+              await handleSaveProduct(productData, saveToCatalog, pendingPhotoBlob);
+            }}
             onSaveToCatalog={handleSaveToCatalog}
             productToEdit={editingProduct}
             activeList={activeList}
             users={users}
             currentUser={currentUser}
             catalog={catalog}
+            targetSublistName={activeSublist?.nome}
             onOpenNewUser={() => setIsUserSwitchOpen(true)}
+            onEditUser={handleOpenEditUser}
           />
         )}
 
@@ -2980,6 +3388,38 @@ export default function App() {
             onUpdateList={handleUpdateList}
             onDeleteList={handleDeleteList}
             currentUserName={currentUser ? `${currentUser.nome} (${currentUser.cargo})` : 'Usuário'}
+          />
+        )}
+
+        {/* 2b. Modal Sublistas (snapshots independentes com expiração em 45 dias) */}
+        {isSublistsModalOpen && activeList?.id && (
+          <SublistsModal
+            isOpen={isSublistsModalOpen}
+            onClose={() => {
+              setIsSublistsModalOpen(false);
+              // Refresh active sublista items in case the user added/edited/deleted items inside the modal
+              if (activeSublistId) {
+                fetchSublistItems(activeList.id, activeSublistId)
+                  .then((items) => setActiveSublistItems(items))
+                  .catch(() => {});
+              }
+            }}
+            activeList={activeList}
+            sublists={sublists}
+            pendingProducts={currentListProducts}
+            purchasedProducts={purchasedListProducts}
+            currentUser={currentUser}
+            users={users}
+            catalog={catalog}
+            onSublistCreated={(created) => {
+              manualSublistChoiceForListRef.current = activeListId;
+              justCreatedSublistIdRef.current = created.id;
+              setSublists((prev) => (prev.some((s) => s.id === created.id) ? prev : [created, ...prev]));
+              setActiveSublistId(created.id);
+              setActiveSublistItems(getCachedSublistItems(activeListId, created.id) || []);
+              setIsConfirmingClearActiveSublist(false);
+            }}
+            onSaveToCatalog={handleSaveToCatalog}
           />
         )}
 
@@ -3014,6 +3454,8 @@ export default function App() {
             onSaveSupplier={handleSaveSupplier}
             onDeleteSupplier={handleDeleteSupplier}
             activeList={activeList}
+            activeSublist={activeSublist}
+            activeSublistItems={activeSublistItems}
             lists={lists}
             products={products}
             catalog={catalog}
@@ -3117,7 +3559,8 @@ export default function App() {
         <BatchRemoveConfirmModal
           isOpen={isBatchRemoveConfirmOpen}
           selectedCount={selectedPendingItems.length}
-          remainingCount={Math.max(0, currentListProducts.length - selectedPendingItems.length)}
+          remainingCount={Math.max(0, displayedListProducts.length - selectedPendingItems.length)}
+          targetSublistName={activeSublist?.nome || null}
           onConfirmRemove={handleBatchRemoveSelected}
           onConfirmMoveToPurchased={() => handleBatchMarkPurchased()}
           onCancel={() => setIsBatchRemoveConfirmOpen(false)}
@@ -3139,11 +3582,12 @@ export default function App() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <h3 className="text-base font-black text-slate-900 dark:text-slate-100 leading-snug">
-                    Excluir produto da lista?
+                    {activeSublist ? 'Excluir produto da sublista?' : 'Excluir produto da lista?'}
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed break-words">
                     Tem certeza que deseja excluir{' '}
-                    <strong className="text-slate-900 dark:text-slate-100">"{productToDelete.nome}"</strong> da Lista de Compras?
+                    <strong className="text-slate-900 dark:text-slate-100">"{productToDelete.nome}"</strong>{' '}
+                    {activeSublist ? `da sublista "${activeSublist.nome}"?` : 'da Lista de Compras?'}
                   </p>
                 </div>
               </div>
@@ -3155,8 +3599,20 @@ export default function App() {
                     const idToDelete = productToDelete.id;
                     const nameToDelete = productToDelete.nome;
                     setProductToDelete(null);
-                    await handleDeleteProduct(idToDelete);
-                    setPurchaseToastMessage(`"${nameToDelete}" excluído da lista.`);
+                    if (activeSublist) {
+                      if (isActiveSublistReadOnly) {
+                        setPurchaseToastMessage('Apenas a última sublista criada pode ser editada.');
+                        setTimeout(() => setPurchaseToastMessage(null), 3500);
+                        return;
+                      }
+                      const nextCount = Math.max(0, activeSublistItems.length - 1);
+                      await deleteSublistItem(activeList.id, activeSublist.id, idToDelete, nextCount);
+                      setActiveSublistItems((prev) => prev.filter((it) => it.id !== idToDelete));
+                      setPurchaseToastMessage(`"${nameToDelete}" excluído da sublista.`);
+                    } else {
+                      await handleDeleteProduct(idToDelete);
+                      setPurchaseToastMessage(`"${nameToDelete}" excluído da lista.`);
+                    }
                     setTimeout(() => setPurchaseToastMessage(null), 3000);
                   }}
                   className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-98 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
@@ -3169,6 +3625,90 @@ export default function App() {
                   type="button"
                   onClick={() => setProductToDelete(null)}
                   className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal de Confirmação para Esvaziar Sublista */}
+        {isConfirmingClearActiveSublist && activeSublist && (
+          <div
+            className="fixed inset-0 z-[60] bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+            onClick={() => {
+              if (!isClearingActiveSublist) setIsConfirmingClearActiveSublist(false);
+            }}
+          >
+            <div
+              className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-base font-black text-slate-900 dark:text-slate-100 leading-snug">
+                    Esvaziar sublista?
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed break-words">
+                    Tem certeza que deseja remover todos os{' '}
+                    <strong className="text-slate-900 dark:text-slate-100">
+                      {activeSublistItems.length} produto{activeSublistItems.length === 1 ? '' : 's'}
+                    </strong>{' '}
+                    da sublista{' '}
+                    <strong className="text-slate-900 dark:text-slate-100">"{activeSublist.nome}"</strong>?
+                    A lista principal, outras sublistas e o catálogo não serão afetados.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isClearingActiveSublist}
+                  onClick={async () => {
+                    if (isActiveSublistReadOnly) {
+                      setIsConfirmingClearActiveSublist(false);
+                      setPurchaseToastMessage('Apenas a última sublista criada pode ser editada.');
+                      setTimeout(() => setPurchaseToastMessage(null), 3500);
+                      return;
+                    }
+                    setIsClearingActiveSublist(true);
+                    try {
+                      await clearSublistItems(activeList.id, activeSublist.id);
+                      setActiveSublistItems([]);
+                      setIsConfirmingClearActiveSublist(false);
+                      setPurchaseToastMessage(
+                        `Sublista "${activeSublist.nome}" esvaziada e pronta para novos produtos.`
+                      );
+                      setTimeout(() => setPurchaseToastMessage(null), 3500);
+                    } finally {
+                      setIsClearingActiveSublist(false);
+                    }
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 active:scale-98 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
+                >
+                  {isClearingActiveSublist ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Esvaziando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="w-4 h-4" />
+                      <span>Sim, Esvaziar Sublista</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isClearingActiveSublist}
+                  onClick={() => setIsConfirmingClearActiveSublist(false)}
+                  className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>

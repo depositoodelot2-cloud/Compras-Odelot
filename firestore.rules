@@ -1,6 +1,46 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSublist(data, listId) {
+      return data.parentListId == listId
+        && data.nome is string && data.nome.size() > 0 && data.nome.size() <= 120
+        && data.itemCount is number && data.itemCount >= 0
+        && data.expiresAt is timestamp
+        && data.expiresAtIso is string && data.expiresAtIso.size() > 0 && data.expiresAtIso.size() <= 64
+        && data.criadoEm is string && data.criadoEm.size() > 0 && data.criadoEm.size() <= 64;
+    }
+
+    function isValidSublistItem(data, listId, sublistId) {
+      return data.parentListId == listId
+        && data.sublistId == sublistId
+        && data.nome is string && data.nome.size() > 0 && data.nome.size() <= 300
+        && data.quantidade is number && data.quantidade >= 0
+        && data.prioridade in ['fixo', 'novo', 'cotacao', 'urgente']
+        && data.status in ['pendente', 'comprado']
+        && data.expiresAt is timestamp
+        && data.expiresAtIso is string && data.expiresAtIso.size() > 0 && data.expiresAtIso.size() <= 64;
+    }
+
+    match /lists/{listId}/sublists/{sublistId} {
+      allow list: if true;
+      allow get: if isValidId(listId) && isValidId(sublistId);
+      allow create, update: if isValidId(listId) && isValidId(sublistId)
+        && isValidSublist(request.resource.data, listId);
+      allow delete: if isValidId(listId) && isValidId(sublistId);
+
+      match /sublist_items/{itemId} {
+        allow list: if true;
+        allow get: if isValidId(listId) && isValidId(sublistId) && isValidId(itemId);
+        allow create, update: if isValidId(listId) && isValidId(sublistId) && isValidId(itemId)
+          && isValidSublistItem(request.resource.data, listId, sublistId);
+        allow delete: if isValidId(listId) && isValidId(sublistId) && isValidId(itemId);
+      }
+    }
+
     match /{document=**} {
       allow read, write: if true;
     }

@@ -23,7 +23,7 @@ export const ListSelector: React.FC<ListSelectorProps> = ({
   const isCurrentPrincipal = currentList?.isPrincipal || activeListId === principalListId;
 
   return (
-    <div className="flex items-center gap-1 bg-slate-100 hover:bg-slate-100/90 dark:bg-slate-800 dark:hover:bg-slate-800/90 rounded-2xl border border-slate-200/80 dark:border-slate-700 px-2 py-1.5 shrink-0 max-w-[50%] min-w-0 transition-colors">
+    <div className="flex items-center gap-1 bg-slate-100 hover:bg-slate-100/90 dark:bg-slate-800 dark:hover:bg-slate-800/90 rounded-2xl border border-slate-200/80 dark:border-slate-700 px-2.5 py-1.5 flex-1 max-w-full min-w-0 transition-colors">
       <div className="relative min-w-0 flex-1 flex items-center">
         <select
           value={activeListId}
