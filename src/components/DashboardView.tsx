@@ -25,6 +25,7 @@ import {
   formatCurrency,
   getProductQuoteResponse,
   getProductManualAllocations,
+  mergeQuoteItems,
 } from '../utils';
 import { getLocal, STORAGE_KEYS } from '../firebase';
 import {
@@ -312,7 +313,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     filteredLists.forEach((list, listIdx) => {
       const listName = list.fabrica || list.nome || 'Lista';
-      const quotesForList = quotes.filter((q) => q.listaId === list.id);
+      const rawQuotesForList = quotes
+        .filter((q) => q.listaId === list.id)
+        .sort((a, b) => parseTimestamp(b.atualizadoEm) - parseTimestamp(a.atualizadoEm));
+      const quotesBySupplier = new Map<string, SupplierQuote>();
+      rawQuotesForList.forEach((q) => {
+        if (!quotesBySupplier.has(q.fornecedorId)) {
+          quotesBySupplier.set(q.fornecedorId, q);
+        } else {
+          const existing = quotesBySupplier.get(q.fornecedorId)!;
+          quotesBySupplier.set(q.fornecedorId, {
+            ...existing,
+            itens: mergeQuoteItems(existing.itens, q.itens),
+          });
+        }
+      });
+      const quotesForList = Array.from(quotesBySupplier.values());
       const allListProducts = products.filter((p) => p.listaId === list.id);
       const listSublists = sublistsByListId[list.id] || [];
 
@@ -327,7 +343,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       ): EvaluatedRound | null => {
         if (roundProducts.length === 0) return null;
 
-        const referencePool = [...roundProducts, ...allListProducts];
+        // Scope quote matching strictly to the products belonging to this round/sublista
+        // so sublist items never inherit historical quotes from unrelated main-list IDs.
+        const referencePool = roundProducts;
         const evaluatedItems: EvaluatedLineItem[] = [];
         const respondingSuppliersSet = new Set<string>();
         const wonSuppliersSet = new Set<string>();
@@ -452,11 +470,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           quotedItemsCount > 0 ? totalProposalsSum / quotedItemsCount : 0;
 
         let latestQuoteIso = dateIso;
-        quotesForList.forEach((q) => {
-          if (q.atualizadoEm && parseTimestamp(q.atualizadoEm) > parseTimestamp(latestQuoteIso)) {
-            latestQuoteIso = q.atualizadoEm;
-          }
-        });
+        if (respondingSuppliersSet.size > 0) {
+          quotesForList.forEach((q) => {
+            if (
+              respondingSuppliersSet.has(q.fornecedorId) &&
+              q.atualizadoEm &&
+              parseTimestamp(q.atualizadoEm) > parseTimestamp(latestQuoteIso)
+            ) {
+              latestQuoteIso = q.atualizadoEm;
+            }
+          });
+        }
 
         const status: 'finalizado' | 'aberto' | 'pendente' =
           quotedItemsCount === 0
@@ -836,7 +860,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsSublistDropdownOpen((prev) => !prev)}
-                className="h-9 px-3 rounded-2xl border border-indigo-600 bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1.5 text-xs font-extrabold shadow-2xs transition-all cursor-pointer active:scale-[0.98] whitespace-nowrap shrink-0"
+                className="h-9 px-3 rounded-2xl border border-blue-200 dark:border-blue-700/60 bg-blue-100 hover:bg-blue-200 dark:bg-blue-900/50 dark:hover:bg-blue-900/70 text-blue-700 dark:text-blue-200 flex items-center gap-1.5 text-xs font-extrabold shadow-2xs transition-all cursor-pointer active:scale-[0.98] whitespace-nowrap shrink-0"
                 title="Filtrar dashboard por sublista"
               >
                 <Layers className="w-4 h-4 shrink-0" />
@@ -850,7 +874,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     : 'Sublistas'}
                 </span>
                 <ChevronDown
-                  className={`w-3.5 h-3.5 text-indigo-100 shrink-0 transition-transform duration-200 ${
+                  className={`w-3.5 h-3.5 text-blue-500 dark:text-blue-300 shrink-0 transition-transform duration-200 ${
                     isSublistDropdownOpen ? 'rotate-180' : ''
                   }`}
                 />
@@ -1130,13 +1154,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {segmentTab === 'sublistas' && (
                 <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                   {quotedRounds.map((round) => {
+                    const hasValue = round.totalHighest > 0 || round.totalPaid > 0;
                     const barBase = Math.max(round.totalHighest, round.totalPaid, 0.01);
-                    const totalScaleWidth = Math.max(
-                      12,
-                      Math.min(100, (barBase / maxBarValue) * 100)
-                    );
-                    const paidRatio = (round.totalPaid / barBase) * 100;
-                    const savingsRatio = Math.max(0, 100 - paidRatio);
+                    const totalScaleWidth = hasValue
+                      ? Math.max(12, Math.min(100, (barBase / maxBarValue) * 100))
+                      : 0;
+                    const paidRatio = hasValue ? (round.totalPaid / barBase) * 100 : 0;
+                    const savingsRatio =
+                      hasValue && round.savings > 0 ? Math.max(0, 100 - paidRatio) : 0;
 
                     return (
                       <div key={round.id} className="py-3 first:pt-1 last:pb-1 space-y-1.5">
@@ -1203,13 +1228,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </p>
                   ) : (
                     supplierMetrics.map((sup) => {
+                      const hasValue = sup.totalHighestValue > 0 || sup.totalWonValue > 0;
                       const barBase = Math.max(sup.totalHighestValue, sup.totalWonValue, 0.01);
-                      const totalScaleWidth = Math.max(
-                        12,
-                        Math.min(100, (barBase / maxBarValue) * 100)
-                      );
-                      const paidRatio = (sup.totalWonValue / barBase) * 100;
-                      const savingsRatio = Math.max(0, 100 - paidRatio);
+                      const totalScaleWidth = hasValue
+                        ? Math.max(12, Math.min(100, (barBase / maxBarValue) * 100))
+                        : 0;
+                      const paidRatio = hasValue ? (sup.totalWonValue / barBase) * 100 : 0;
+                      const savingsRatio =
+                        hasValue && sup.totalSavingsGenerated > 0
+                          ? Math.max(0, 100 - paidRatio)
+                          : 0;
 
                       return (
                         <div key={sup.supplierId} className="py-3 first:pt-1 last:pb-1 space-y-1.5">

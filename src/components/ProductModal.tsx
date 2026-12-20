@@ -39,6 +39,7 @@ interface ProductModalProps {
   users: UserProfile[];
   currentUser: UserProfile;
   catalog?: CatalogProduct[];
+  onEnsureAllCatalogLoaded?: () => Promise<CatalogProduct[]>;
   onOpenNewUser?: () => void;
   onEditUser?: (user: UserProfile) => void;
   targetSublistName?: string;
@@ -66,6 +67,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   users,
   currentUser,
   catalog = [],
+  onEnsureAllCatalogLoaded,
   onOpenNewUser,
   onEditUser,
   targetSublistName,
@@ -194,6 +196,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const suggestions = catalog.filter((c) =>
     normalizedNameQuery && normalizeCatalogText(c.nome).includes(normalizedNameQuery)
   );
+
+  // Trigger full catalog hydration on demand when typing in Nome so autocomplete searches the whole base
+  useEffect(() => {
+    if (!isOpen || !normalizedNameQuery || !onEnsureAllCatalogLoaded) return;
+    const timer = setTimeout(() => {
+      void onEnsureAllCatalogLoaded();
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [isOpen, normalizedNameQuery, onEnsureAllCatalogLoaded]);
 
   const handleSelectSuggestion = (catItem: CatalogProduct) => {
     setNome(capitalizeWords(catItem.nome));
@@ -526,7 +537,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   >
                     <div className="w-8 h-8 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center bg-slate-50 dark:bg-slate-800 shrink-0 text-slate-400 dark:text-slate-500 overflow-hidden">
                       {sug.fotoUrl ? (
-                        <img src={sug.fotoUrl} alt={sug.nome} className="w-full h-full object-cover" />
+                        <img src={sug.fotoUrl} alt={sug.nome} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                       ) : (
                         <Camera className="w-3.5 h-3.5" />
                       )}

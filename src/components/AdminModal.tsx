@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Shield,
   X,
@@ -36,10 +36,16 @@ import {
   Loader2,
   Database,
   Layers,
-  ArrowLeft
+  ArrowLeft,
+  Archive
 } from 'lucide-react';
 import { UserProfile, Supplier, PurchaseList, ProductItem, CatalogProduct, Priority, SublistRecord, SublistItemRecord } from '../types';
 import { subscribeToSublists } from '../services/sublistsService';
+import {
+  CATALOG_PAGE_SIZE,
+  filterCatalogItems,
+  sortCatalogItems,
+} from '../services/catalogPaginationService';
 import { USER_AVATAR_COLORS, getUserColorHex, capitalizeWords } from '../utils';
 import { CameraModal } from './CameraModal';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
@@ -75,6 +81,13 @@ interface AdminModalProps {
   activeSublistItems?: SublistItemRecord[];
   products: ProductItem[];
   catalog: CatalogProduct[];
+  catalogTotalCount?: number | null;
+  catalogHasMore?: boolean;
+  catalogIsLoadingInitial?: boolean;
+  catalogIsLoadingMore?: boolean;
+  catalogIsLoadingAll?: boolean;
+  onLoadMoreCatalog?: () => void | Promise<void>;
+  onEnsureAllCatalogLoaded?: () => Promise<CatalogProduct[]>;
   onImportProducts: (imported: Partial<ProductItem>[]) => void;
   initialTab?: 'usuarios' | 'fornecedores' | 'planilhas' | 'catalogo';
   initialUserToEdit?: UserProfile | null;
@@ -94,6 +107,7 @@ interface AdminModalProps {
     id: string,
     fotoUrl: string
   ) => void | Promise<void>;
+  embeddedCatalogMode?: boolean;
 }
 
 type AdminTab = 'usuarios' | 'fornecedores' | 'planilhas' | 'catalogo';
@@ -116,6 +130,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   lists = [],
   products,
   catalog,
+  catalogTotalCount = null,
+  catalogHasMore = false,
+  catalogIsLoadingInitial = false,
+  catalogIsLoadingMore = false,
+  catalogIsLoadingAll = false,
+  onLoadMoreCatalog,
+  onEnsureAllCatalogLoaded,
   onImportProducts,
   initialTab,
   initialUserToEdit,
@@ -124,8 +145,9 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   onSaveCatalogItem,
   onDeleteCatalogItem,
   onUpdateMigratedPhoto,
+  embeddedCatalogMode = false,
 }) => {
-  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab || 'usuarios');
+  const [activeTab, setActiveTab] = useState<AdminTab>(embeddedCatalogMode ? 'catalogo' : (initialTab || 'usuarios'));
   const [showNewUserForm, setShowNewUserForm] = useState(false);
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
   const [newUserName, setNewUserName] = useState('');
@@ -215,6 +237,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [addToListUpwards, setAddToListUpwards] = useState(false);
   const [addedListFeedback, setAddedListFeedback] = useState<Record<string, string>>({});
   const [catalogToastMessage, setCatalogToastMessage] = useState<string | null>(null);
+  const catalogScrollContainerRef = useRef<HTMLDivElement>(null);
+  const catalogLoadMoreSentinelRef = useRef<HTMLDivElement>(null);
+  const [catalogSearchVisibleCount, setCatalogSearchVisibleCount] = useState<number>(CATALOG_PAGE_SIZE);
+  const searchEnsureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Carrega as sublistas ativas da lista selecionada no popover "+" do Catálogo
   useEffect(() => {
@@ -362,8 +388,12 @@ service firebase.storage {
 
   const handleMigrateLegacyPhotos = async () => {
     if (migrationState.running) return;
+    let sourceCatalog = catalog || [];
+    if (catalogHasMore && onEnsureAllCatalogLoaded) {
+      sourceCatalog = await onEnsureAllCatalogLoaded();
+    }
     const productsToMigrate = (products || []).filter((p) => isBase64ImageUrl(p.fotoUrl));
-    const catalogToMigrate = (catalog || []).filter((c) => isBase64ImageUrl(c.fotoUrl));
+    const catalogToMigrate = sourceCatalog.filter((c) => isBase64ImageUrl(c.fotoUrl));
     const total = productsToMigrate.length + catalogToMigrate.length;
 
     if (total === 0) {
@@ -543,6 +573,10 @@ service firebase.storage {
 
   useEffect(() => {
     if (!isOpen) return;
+    if (embeddedCatalogMode) {
+      setActiveTab('catalogo');
+      return;
+    }
     if (initialTab) setActiveTab(initialTab);
     if (initialUserToEdit) {
       setActiveTab('usuarios');
@@ -569,7 +603,101 @@ service firebase.storage {
       setNewSupplierContact(initialSupplierToEdit.contatoNome);
       setShowNewSupplierForm(true);
     }
-  }, [isOpen, initialTab, initialUserToEdit, initialSupplierToEdit]);
+  }, [isOpen, embeddedCatalogMode, initialTab, initialUserToEdit, initialSupplierToEdit]);
+
+  const trimmedCatalogSearch = catalogSearch.trim();
+  const isCatalogSearching = trimmedCatalogSearch.length > 0;
+
+  // Reset search pagination and scroll top strictly when the search query changes
+  useEffect(() => {
+    setCatalogSearchVisibleCount(CATALOG_PAGE_SIZE);
+    if (catalogScrollContainerRef.current) {
+      catalogScrollContainerRef.current.scrollTop = 0;
+    }
+  }, [trimmedCatalogSearch]);
+
+  // When searching while more pages remain in Firestore, load remaining docs ONCE (debounced).
+  useEffect(() => {
+    if (searchEnsureTimerRef.current) {
+      clearTimeout(searchEnsureTimerRef.current);
+      searchEnsureTimerRef.current = null;
+    }
+    if (isCatalogSearching && catalogHasMore && onEnsureAllCatalogLoaded) {
+      searchEnsureTimerRef.current = setTimeout(() => {
+        void onEnsureAllCatalogLoaded();
+      }, 250);
+    }
+    return () => {
+      if (searchEnsureTimerRef.current) {
+        clearTimeout(searchEnsureTimerRef.current);
+        searchEnsureTimerRef.current = null;
+      }
+    };
+  }, [trimmedCatalogSearch, catalogHasMore, onEnsureAllCatalogLoaded, isCatalogSearching]);
+
+  const filteredSortedCatalog = useMemo(() => {
+    const filtered = isCatalogSearching
+      ? filterCatalogItems(catalog || [], trimmedCatalogSearch)
+      : catalog || [];
+    return sortCatalogItems(filtered);
+  }, [catalog, isCatalogSearching, trimmedCatalogSearch]);
+
+  const visibleCatalogItems = useMemo(() => {
+    if (isCatalogSearching) {
+      return filteredSortedCatalog.slice(0, catalogSearchVisibleCount);
+    }
+    return filteredSortedCatalog;
+  }, [filteredSortedCatalog, isCatalogSearching, catalogSearchVisibleCount]);
+
+  const hasMoreVisibleCatalog = isCatalogSearching
+    ? filteredSortedCatalog.length > catalogSearchVisibleCount || catalogHasMore
+    : catalogHasMore;
+
+  // Automatic Infinite Scroll observer for Catálogo de Produtos
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'catalogo') return;
+    const sentinel = catalogLoadMoreSentinelRef.current;
+    const root = catalogScrollContainerRef.current;
+    if (!sentinel || !root || !hasMoreVisibleCatalog) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        if (isCatalogSearching) {
+          if (filteredSortedCatalog.length > catalogSearchVisibleCount) {
+            setCatalogSearchVisibleCount((prev) => prev + CATALOG_PAGE_SIZE);
+          } else if (catalogHasMore && onEnsureAllCatalogLoaded && !catalogIsLoadingAll) {
+            void onEnsureAllCatalogLoaded();
+          }
+        } else if (catalogHasMore && onLoadMoreCatalog && !catalogIsLoadingMore && !catalogIsLoadingInitial) {
+          void onLoadMoreCatalog();
+        }
+      },
+      {
+        root,
+        rootMargin: '260px 0px',
+        threshold: 0.01,
+      }
+    );
+
+    observer.observe(sentinel);
+    return () => {
+      observer.disconnect();
+    };
+  }, [
+    isOpen,
+    activeTab,
+    hasMoreVisibleCatalog,
+    isCatalogSearching,
+    filteredSortedCatalog.length,
+    catalogSearchVisibleCount,
+    catalogHasMore,
+    onLoadMoreCatalog,
+    onEnsureAllCatalogLoaded,
+    catalogIsLoadingMore,
+    catalogIsLoadingInitial,
+    catalogIsLoadingAll,
+  ]);
 
   if (!isOpen) return null;
 
@@ -1017,114 +1145,144 @@ service firebase.storage {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] transition-colors">
-        {/* Header - compact layout to prioritize screen space */}
-        <div className="px-4 py-2.5 sm:px-5 sm:py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-900 relative">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <div className="w-6 h-6 rounded-lg bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-              <Shield className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+    <div
+      className={
+        embeddedCatalogMode
+          ? 'flex-1 flex flex-col min-h-0 w-full overflow-hidden bg-slate-50 dark:bg-slate-950'
+          : 'fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-200'
+      }
+    >
+      <div
+        className={
+          embeddedCatalogMode
+            ? 'flex-1 flex flex-col min-h-0 w-full max-w-3xl mx-auto overflow-hidden'
+            : 'bg-white dark:bg-slate-900 w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] transition-colors'
+        }
+      >
+        {embeddedCatalogMode ? (
+          <div className="px-4 sm:px-6 pt-4 pb-2.5 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-900 z-20">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                <Package className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 leading-tight truncate">
+                  Catálogo de Produtos
+                </h1>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  Base permanente para incluir produtos rapidamente nas listas
+                </p>
+              </div>
             </div>
-
-            <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100 leading-tight truncate">
-              Configurações
-            </h2>
           </div>
+        ) : (
+          <>
+            {/* Header - compact layout to prioritize screen space */}
+            <div className="px-4 py-2.5 sm:px-5 sm:py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-900 relative">
+              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                <div className="w-6 h-6 rounded-lg bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                  <Shield className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                </div>
 
-          <button
-            onClick={onClose}
-            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer shrink-0 ml-2"
-            title="Fechar"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* System Modules Cards - compact version */}
-        <div className="px-5 py-2.5 bg-slate-50/60 dark:bg-slate-950/60 border-b border-slate-100 dark:border-slate-800">
-          <div className="grid grid-cols-3 gap-2">
-            {/* Google Sheets / Planilhas */}
-            <button
-              onClick={() => setActiveTab('planilhas')}
-              className={`py-2 px-1.5 rounded-xl border text-center flex flex-col items-center justify-center transition-all cursor-pointer ${
-                activeTab === 'planilhas'
-                  ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 ring-2 ring-emerald-400/30 text-emerald-800 dark:text-emerald-300 shadow-2xs'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <div className="w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mb-1">
-                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100 leading-tight truncate">
+                  Configurações
+                </h2>
               </div>
-              <span className="text-xs font-bold truncate max-w-full">Planilhas</span>
-            </button>
 
-            {/* Catálogo de Produtos */}
-            <button
-              onClick={() => setActiveTab('catalogo')}
-              className={`py-2 px-1.5 rounded-xl border text-center flex flex-col items-center justify-center transition-all cursor-pointer ${
-                activeTab === 'catalogo'
-                  ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-700 ring-2 ring-blue-400/30 text-blue-800 dark:text-blue-300 shadow-2xs'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <div className="w-6 h-6 rounded-lg bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-400 flex items-center justify-center mb-1">
-                <Package className="w-3.5 h-3.5" />
-              </div>
-              <span className="text-xs font-bold truncate max-w-full">Catálogo</span>
-            </button>
-
-            {/* Fornecedores */}
-            <button
-              onClick={() => setActiveTab('fornecedores')}
-              className={`py-2 px-1.5 rounded-xl border text-center flex flex-col items-center justify-center transition-all cursor-pointer ${
-                activeTab === 'fornecedores'
-                  ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 ring-2 ring-indigo-400/30 text-indigo-800 dark:text-indigo-300 shadow-2xs'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <div className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-400 flex items-center justify-center mb-1">
-                <Truck className="w-3.5 h-3.5" />
-              </div>
-              <span className="text-xs font-bold truncate max-w-full">Fornecedores</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Tab Controls Bar */}
-        {activeTab !== 'usuarios' && (
-          <div className="px-5 py-3 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 overflow-x-auto no-scrollbar">
-            <div className="flex items-center gap-2">
               <button
-                onClick={() => setActiveTab('usuarios')}
-                className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                onClick={onClose}
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer shrink-0 ml-2"
+                title="Fechar"
               >
-                <Users className="w-3.5 h-3.5" />
-                <span>Usuários</span>
+                <X className="w-4 h-4" />
               </button>
-
-              {activeTab === 'fornecedores' && (
-                <button
-                  onClick={handleOpenNewSupplier}
-                  className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>+ Novo Fornecedor</span>
-                </button>
-              )}
             </div>
 
-            <button
-              onClick={onClose}
-              className="flex items-center gap-1 text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sair do Admin</span>
-            </button>
-          </div>
+            {/* System Modules Cards - compact version */}
+            <div className="px-5 py-2.5 bg-slate-50/60 dark:bg-slate-950/60 border-b border-slate-100 dark:border-slate-800">
+              <div className="grid grid-cols-3 gap-2">
+                {/* Google Sheets / Planilhas */}
+                <button
+                  onClick={() => setActiveTab('planilhas')}
+                  className={`py-2 px-1.5 rounded-xl border text-center flex flex-col items-center justify-center transition-all cursor-pointer ${
+                    activeTab === 'planilhas'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 ring-2 ring-emerald-400/30 text-emerald-800 dark:text-emerald-300 shadow-2xs'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <div className="w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mb-1">
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                  </div>
+                  <span className="text-xs font-bold truncate max-w-full">Planilhas</span>
+                </button>
+
+                {/* Fornecedores */}
+                <button
+                  onClick={() => setActiveTab('fornecedores')}
+                  className={`py-2 px-1.5 rounded-xl border text-center flex flex-col items-center justify-center transition-all cursor-pointer ${
+                    activeTab === 'fornecedores'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 ring-2 ring-indigo-400/30 text-indigo-800 dark:text-indigo-300 shadow-2xs'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <div className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-400 flex items-center justify-center mb-1">
+                    <Truck className="w-3.5 h-3.5" />
+                  </div>
+                  <span className="text-xs font-bold truncate max-w-full">Fornecedores</span>
+                </button>
+
+                {/* Usuários */}
+                <button
+                  onClick={() => setActiveTab('usuarios')}
+                  className={`py-2 px-1.5 rounded-xl border text-center flex flex-col items-center justify-center transition-all cursor-pointer ${
+                    activeTab === 'usuarios'
+                      ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-700 ring-2 ring-blue-400/30 text-blue-800 dark:text-blue-300 shadow-2xs'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <div className="w-6 h-6 rounded-lg bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-400 flex items-center justify-center mb-1">
+                    <Users className="w-3.5 h-3.5" />
+                  </div>
+                  <span className="text-xs font-bold truncate max-w-full">Usuários</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Tab Controls Bar */}
+            {activeTab !== 'usuarios' && (
+              <div className="px-5 py-3 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 overflow-x-auto no-scrollbar">
+                <div className="flex items-center gap-2">
+                  {activeTab === 'fornecedores' && (
+                    <button
+                      onClick={handleOpenNewSupplier}
+                      className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>+ Novo Fornecedor</span>
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  onClick={onClose}
+                  className="flex items-center gap-1 text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sair do Admin</span>
+                </button>
+              </div>
+            )}
+          </>
         )}
 
         {/* Tab Contents */}
-        <div className="p-5 overflow-y-auto space-y-4 flex-1">
+        <div
+          className={
+            activeTab === 'catalogo'
+              ? 'flex-1 flex flex-col min-h-0 overflow-hidden'
+              : 'p-5 overflow-y-auto space-y-4 flex-1'
+          }
+        >
           {/* TAB: USUÁRIOS */}
           {activeTab === 'usuarios' && (
             <div className="space-y-3.5">
@@ -2149,94 +2307,123 @@ service firebase.storage {
 
           {/* TAB: CATÁLOGO */}
           {activeTab === 'catalogo' && (
-            <div className="space-y-3">
-              {/* Search & New Item Button */}
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={catalogSearch}
-                    onChange={(e) => setCatalogSearch(e.target.value)}
-                    placeholder="Buscar na base de produtos..."
-                    className={`w-full pl-9 ${catalogSearch ? 'pr-16' : 'pr-10'} py-2 bg-slate-100 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-2xl text-xs font-semibold text-slate-900 dark:text-slate-100 border border-transparent focus:border-blue-400 dark:focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500`}
-                  />
-                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setIsSearchBarcodeScannerOpen(true)}
-                      className="text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 p-1 rounded-lg transition-colors cursor-pointer"
-                      title="Buscar por Código de Barras com a Câmera"
-                    >
-                      <ScanBarcode className="w-4 h-4" />
-                    </button>
-                    {catalogSearch && (
+            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+              {/* Top Fixed Area (Search + + Novo + Toast + Summary) - NUNCA ROLA */}
+              <div
+                className={`shrink-0 z-20 space-y-2.5 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 shadow-2xs ${
+                  embeddedCatalogMode ? 'px-4 sm:px-6 pt-1 pb-2.5' : 'px-5 pt-3 pb-2.5'
+                }`}
+              >
+                {/* Search & New Item Button */}
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={catalogSearch}
+                      onChange={(e) => setCatalogSearch(e.target.value)}
+                      placeholder="Buscar na base de produtos..."
+                      className={`w-full pl-9 ${catalogSearch ? 'pr-16' : 'pr-10'} py-2 bg-slate-100 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-2xl text-xs font-semibold text-slate-900 dark:text-slate-100 border border-transparent focus:border-blue-400 dark:focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500`}
+                    />
+                    <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
                       <button
                         type="button"
-                        onClick={(e) => {
-                          const input = e.currentTarget.closest('.relative')?.querySelector('input');
-                          setCatalogSearch('');
-                          input?.focus();
-                        }}
-                        className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 p-1 rounded-full transition-colors cursor-pointer"
-                        title="Limpar busca"
-                        aria-label="Limpar busca"
+                        onClick={() => setIsSearchBarcodeScannerOpen(true)}
+                        className="text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 p-1 rounded-lg transition-colors cursor-pointer"
+                        title="Buscar por Código de Barras com a Câmera"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <ScanBarcode className="w-4 h-4" />
                       </button>
+                      {catalogSearch && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            const input = e.currentTarget.closest('.relative')?.querySelector('input');
+                            setCatalogSearch('');
+                            input?.focus();
+                          }}
+                          className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 p-1 rounded-full transition-colors cursor-pointer"
+                          title="Limpar busca"
+                          aria-label="Limpar busca"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleOpenNewCatalog}
+                    className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow-2xs"
+                    title="Cadastrar Novo Item na Base"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Novo</span>
+                  </button>
+                </div>
+
+                {/* Toast message de inclusão de produto em lista */}
+                {catalogToastMessage && (
+                  <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in duration-150 shadow-2xs">
+                    <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 stroke-[3] shrink-0" />
+                    <span className="truncate">{catalogToastMessage}</span>
+                  </div>
+                )}
+
+                {/* Header subtitle */}
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 font-medium px-0.5">
+                  <span className="truncate">
+                    Produtos ({catalogTotalCount !== null ? catalogTotalCount : catalog.length} itens)
+                    {isCatalogSearching && !catalogIsLoadingAll && (
+                      <span className="text-blue-600 dark:text-blue-400 font-semibold">
+                        {' '}· {filteredSortedCatalog.length} encontrado{filteredSortedCatalog.length === 1 ? '' : 's'}
+                      </span>
+                    )}
+                    {' '}• Lista:{' '}
+                    <strong className="text-slate-700 dark:text-slate-200">
+                      {activeList?.fabrica || activeList?.nome || 'Principal'}
+                      {activeSublist ? ` · ${activeSublist.nome}` : ''}
+                    </strong>
+                  </span>
+                  {catalogIsLoadingAll && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 shrink-0">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>Buscando tudo...</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Scrollable Product Cards List - APENAS ESTA ÁREA ROLA */}
+              <div
+                ref={catalogScrollContainerRef}
+                className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${
+                  embeddedCatalogMode ? 'px-3.5 sm:px-6 pt-3 pb-24' : 'px-5 pt-3 pb-5'
+                }`}
+              >
+                {catalogIsLoadingInitial && catalog.length === 0 ? (
+                  <div className="py-16 flex flex-col items-center justify-center gap-2.5 text-slate-500 dark:text-slate-400">
+                    <Loader2 className="w-6 h-6 animate-spin text-blue-600 dark:text-blue-400" />
+                    <span className="text-xs font-bold">Carregando produtos...</span>
+                  </div>
+                ) : visibleCatalogItems.length === 0 ? (
+                  <div className="py-16 text-center text-xs text-slate-500 dark:text-slate-400 font-medium space-y-2">
+                    {catalogIsLoadingAll ? (
+                      <div className="flex flex-col items-center gap-2">
+                        <Loader2 className="w-5 h-5 animate-spin text-blue-600 dark:text-blue-400" />
+                        <span>Pesquisando em todos os produtos da base...</span>
+                      </div>
+                    ) : (
+                      <p>
+                        {isCatalogSearching
+                          ? `Nenhum produto encontrado para "${trimmedCatalogSearch}".`
+                          : 'Nenhum produto cadastrado na base permanente.'}
+                      </p>
                     )}
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleOpenNewCatalog}
-                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow-2xs"
-                  title="Cadastrar Novo Item na Base"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Novo</span>
-                </button>
-              </div>
-
-              {/* Toast message de inclusão de produto em lista */}
-              {catalogToastMessage && (
-                <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in duration-150 shadow-2xs">
-                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 stroke-[3] shrink-0" />
-                  <span className="truncate">{catalogToastMessage}</span>
-                </div>
-              )}
-
-              {/* Header subtitle */}
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-medium px-1">
-                <span>
-                  Base permanente ({catalog.length} itens) • Lista ativa:{' '}
-                  <strong className="text-slate-700 dark:text-slate-200">
-                    {activeList?.fabrica || activeList?.nome || 'Principal'}
-                    {activeSublist ? ` · ${activeSublist.nome}` : ''}
-                  </strong>
-                </span>
-              </div>
-
-              {/* Product Cards identical to Lista de Compras and image.png */}
-              <div className="space-y-2 pl-1.5 pt-1">
-                {catalog
-                  .filter((c) => {
-                    const q = catalogSearch.toLowerCase().trim();
-                    if (!q) return true;
-                    return (
-                      c.nome.toLowerCase().includes(q) ||
-                      c.marcaPadrao.toLowerCase().includes(q) ||
-                      c.fabricaSugerida.toLowerCase().includes(q) ||
-                      (c.codigoBarras && c.codigoBarras.toLowerCase().includes(q))
-                    );
-                  })
-                  .sort((a, b) =>
-                    (a.nome || '').trim().localeCompare((b.nome || '').trim(), 'pt-BR', {
-                      sensitivity: 'base',
-                      numeric: true,
-                    })
-                  )
-                  .map((item, idx) => {
+                ) : (
+                <div className="space-y-2 pl-1.5 pt-0.5">
+                {visibleCatalogItems.map((item, idx) => {
                     const isAdded = !!addedCatalogIds[item.id];
 
                     // Identifica se este produto do catálogo está presente em alguma lista ativa (ou na sublista ativa)
@@ -2327,6 +2514,8 @@ service firebase.storage {
                                   <img
                                     src={item.fotoUrl}
                                     alt={item.nome}
+                                    loading="lazy"
+                                    decoding="async"
                                     className="w-full h-full object-cover rounded-lg group-hover:scale-105 transition-transform"
                                   />
                                   <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-lg">
@@ -2694,26 +2883,72 @@ service firebase.storage {
                       </div>
                     );
                   })}
+                </div>
+                )}
+
+                {/* Infinite Scroll Sentinel / Discreet Loading & End Indicator */}
+                {!catalogIsLoadingInitial && visibleCatalogItems.length > 0 && (
+                  <div
+                    ref={catalogLoadMoreSentinelRef}
+                    className="py-4 flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    {catalogIsLoadingMore || catalogIsLoadingAll ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />
+                        <span>
+                          {catalogIsLoadingAll
+                            ? 'Buscando em toda a base...'
+                            : 'Carregando mais produtos...'}
+                        </span>
+                      </>
+                    ) : hasMoreVisibleCatalog ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isCatalogSearching) {
+                            if (filteredSortedCatalog.length > catalogSearchVisibleCount) {
+                              setCatalogSearchVisibleCount((prev) => prev + CATALOG_PAGE_SIZE);
+                            } else if (onEnsureAllCatalogLoaded) {
+                              void onEnsureAllCatalogLoaded();
+                            }
+                          } else if (onLoadMoreCatalog) {
+                            void onLoadMoreCatalog();
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-blue-300 dark:hover:border-blue-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer shadow-2xs"
+                      >
+                        Carregar mais produtos
+                      </button>
+                    ) : (
+                      <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                        {isCatalogSearching
+                          ? `${filteredSortedCatalog.length} resultado${filteredSortedCatalog.length === 1 ? '' : 's'} exibido${filteredSortedCatalog.length === 1 ? '' : 's'}`
+                          : `Todos os ${visibleCatalogItems.length} produtos carregados`}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}
         </div>
 
-        {/* Footer */}
-        <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex justify-end">
-          <button
-            onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-white font-bold text-xs hover:bg-slate-900 dark:hover:bg-slate-600 transition-colors cursor-pointer"
-          >
-            Fechar
-          </button>
-        </div>
+        {!embeddedCatalogMode && (
+          <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex justify-end">
+            <button
+              onClick={onClose}
+              className="px-5 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-white font-bold text-xs hover:bg-slate-900 dark:hover:bg-slate-600 transition-colors cursor-pointer"
+            >
+              Fechar
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Tela Modal de Cadastro / Edição de Item da Base */}
       {showCatalogForm && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setShowCatalogForm(false);
@@ -2721,270 +2956,162 @@ service firebase.storage {
           }}
         >
           <div
-            className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150"
+            className="bg-white dark:bg-slate-900 w-full max-w-[390px] rounded-2xl shadow-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
             <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-900 shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 shadow-2xs">
-                  {editingCatalogItem ? <Edit3 className="w-5 h-5 text-blue-600 dark:text-blue-400" /> : <Plus className="w-5 h-5 text-blue-600 dark:text-blue-400" />}
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                  <Archive className="w-5 h-5" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100">
-                    {editingCatalogItem ? 'Editar Item da Base' : 'Cadastrar Item na Base'}
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium line-clamp-1">
-                    {editingCatalogItem ? editingCatalogItem.nome : 'Adicione um novo produto à base permanente'}
-                  </p>
-                </div>
+                <h3 className="text-[15px] font-bold text-slate-900 dark:text-slate-100 truncate">
+                  {editingCatalogItem ? 'Editar Produto na Base' : 'Novo Produto na Base'}
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowCatalogForm(false)}
-                className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 hover:text-slate-800 dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer shrink-0"
                 title="Fechar"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Scrollable Form Body */}
+            {/* Form */}
             <form onSubmit={handleSaveCatalogSubmit} className="flex-1 flex flex-col overflow-hidden">
-              <div className="p-5 space-y-4 overflow-y-auto flex-1">
-                {/* Prioridade Padrão */}
+              <div className="px-5 py-5 space-y-4 overflow-y-auto flex-1">
+                {/* Nome do produto */}
                 <div>
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-2">
-                    Prioridade Padrão
-                  </label>
-                  <div className="flex items-center gap-2">
-                    {/* Fixo (F) */}
-                    <button
-                      type="button"
-                      onClick={() => setCatalogPrioridade('fixo')}
-                      className={`flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
-                        catalogPrioridade === 'fixo'
-                          ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-300 dark:ring-blue-500/40'
-                          : 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800/60 hover:bg-blue-100 dark:hover:bg-blue-900/60'
-                      }`}
-                    >
-                      Fixo (F) <span className="font-semibold text-[11px] opacity-90">({catalogPriorityCounts.fixo})</span>
-                    </button>
-
-                    {/* Novo (N) */}
-                    <button
-                      type="button"
-                      onClick={() => setCatalogPrioridade('novo')}
-                      className={`flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
-                        catalogPrioridade === 'novo'
-                          ? 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-300 dark:ring-emerald-500/40'
-                          : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
-                      }`}
-                    >
-                      Novo (N) <span className="font-semibold text-[11px] opacity-90">({catalogPriorityCounts.novo})</span>
-                    </button>
-
-                    {/* Cotacao (C) */}
-                    <button
-                      type="button"
-                      onClick={() => setCatalogPrioridade('cotacao')}
-                      className={`flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
-                        catalogPrioridade === 'cotacao'
-                          ? 'bg-amber-600 text-white border-amber-600 ring-2 ring-amber-300 dark:ring-amber-500/40'
-                          : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60 hover:bg-amber-100 dark:hover:bg-amber-900/60'
-                      }`}
-                    >
-                      Cotação (C) <span className="font-semibold text-[11px] opacity-90">({catalogPriorityCounts.cotacao})</span>
-                    </button>
-
-                    {/* Urgente (U) */}
-                    <button
-                      type="button"
-                      onClick={() => setCatalogPrioridade('urgente')}
-                      className={`flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
-                        catalogPrioridade === 'urgente'
-                          ? 'bg-rose-600 text-white border-rose-600 ring-2 ring-rose-300 dark:ring-rose-500/40 animate-pulse'
-                          : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/60 hover:bg-rose-100 dark:hover:bg-rose-900/60'
-                      }`}
-                    >
-                      Urgente (U) <span className="font-semibold text-[11px] opacity-90">({catalogPriorityCounts.urgente})</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Nome do Produto */}
-                <div>
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                    Nome do Produto <span className="text-rose-500">*</span>
+                  <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1.5">
+                    Nome do produto *
                   </label>
                   <input
                     type="text"
                     required
                     autoFocus
-                    placeholder="Ex: Tubo Soldável 25mm 3m"
+                    placeholder="Ex: Cola PVC 75g Krona"
                     value={catalogNome}
                     onChange={(e) => setCatalogNome(capitalizeWords(e.target.value))}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-500 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
+                    className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
                   />
                 </div>
 
-                {/* Código de Barras e Quantidade / Unidade */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                      Código de Barras (Opcional)
-                    </label>
-                    <div className="relative flex items-center">
-                      <input
-                        type="text"
-                        placeholder="Ex: 7891000100103"
-                        value={catalogCodigoBarras}
-                        onChange={(e) => setCatalogCodigoBarras(e.target.value)}
-                        className="w-full pl-3.5 pr-10 py-2.5 bg-slate-50 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-500 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setIsCatalogBarcodeScannerOpen(true)}
-                        className="absolute right-2 text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700"
-                        title="Ler Código de Barras com a Câmera"
-                      >
-                        <ScanBarcode className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                      Quantidade / Unidade Padrão
-                    </label>
+                {/* Código de barras (EAN) */}
+                <div>
+                  <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1.5">
+                    Código de barras (EAN)
+                  </label>
+                  <div className="relative flex items-center">
                     <input
                       type="text"
-                      placeholder="Ex: UN, CX, 1, 10..."
-                      value={catalogUnidade}
-                      onChange={(e) => setCatalogUnidade(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-500 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
+                      placeholder="Ex: 7897801380681"
+                      value={catalogCodigoBarras}
+                      onChange={(e) => setCatalogCodigoBarras(e.target.value)}
+                      className="w-full pl-3.5 pr-11 py-2.5 bg-slate-50 dark:bg-slate-800/80 focus:bg-white dark:focus:bg-slate-800 rounded-xl border border-slate-200/90 dark:border-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setIsCatalogBarcodeScannerOpen(true)}
+                      className="absolute right-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 transition-colors cursor-pointer p-1.5 rounded-lg"
+                      title="Ler Código de Barras com a Câmera"
+                    >
+                      <ScanBarcode className="w-5 h-5" />
+                    </button>
                   </div>
                 </div>
 
-                {/* Marca / Fábrica Padrão */}
+                {/* Imagem do produto */}
                 <div>
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                    Marca / Fábrica Padrão (Opcional)
+                  <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-2">
+                    Imagem do produto
                   </label>
-                  <input
-                    type="text"
-                    placeholder="Ex: Tigre, Amanco, Geral..."
-                    value={catalogMarca}
-                    onChange={(e) => setCatalogMarca(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-xl border border-slate-300 dark:border-slate-700 focus:border-blue-500 text-xs font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
-                  />
-                </div>
-
-                {/* Foto do produto na base */}
-                <div>
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1.5">
-                    Foto do Produto (Opcional)
-                  </label>
-                  <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700">
-                    <div className="flex items-center gap-3">
-                      {catalogFotoUrl ? (
-                        <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-2xs group">
-                          <img
-                            src={catalogFotoUrl}
-                            alt="Foto do produto"
-                            className="w-full h-full object-cover"
-                          />
-                          {isUploadingCatalogPhoto && (
-                            <div className="absolute inset-0 bg-slate-900/60 flex items-center justify-center">
-                              <Loader2 className="w-4 h-4 text-white animate-spin" />
-                            </div>
-                          )}
-                          {!isUploadingCatalogPhoto && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                revokeCatalogPreviewUrl();
-                                setCatalogPendingPhotoBlob(null);
-                                setCatalogPhotoError(null);
-                                setCatalogFotoUrl('');
-                              }}
-                              className="absolute top-0 right-0 p-1 bg-rose-600 hover:bg-rose-700 text-white rounded-bl-lg transition-colors cursor-pointer"
-                              title="Remover foto"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 border border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center text-slate-400 dark:text-slate-500">
-                          {isProcessingCatalogPhoto ? (
-                            <Loader2 className="w-5 h-5 text-blue-600 dark:text-blue-400 animate-spin" />
-                          ) : (
-                            <ImageIcon className="w-5 h-5 opacity-60" />
-                          )}
-                        </div>
-                      )}
-                      <div>
-                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
-                          {isUploadingCatalogPhoto
-                            ? 'Enviando foto ao Storage...'
-                            : isProcessingCatalogPhoto
-                            ? 'Comprimindo foto...'
-                            : catalogFotoUrl
-                            ? 'Foto anexada'
-                            : 'Nenhuma foto anexada'}
-                        </span>
-                        <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                          {catalogFotoUrl ? 'Clique no X para remover ou tire outra' : 'Tire com a câmera ou escolha da galeria'}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={isUploadingCatalogPhoto || isProcessingCatalogPhoto}
-                        onClick={() => setIsCatalogCameraOpen(true)}
-                        className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer shadow-2xs"
-                        title="Tirar foto com a câmera"
-                      >
-                        <Camera className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Câmera</span>
-                      </button>
-                      <label className={`px-3 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 text-xs font-bold transition-colors shadow-2xs ${(isUploadingCatalogPhoto || isProcessingCatalogPhoto) ? 'opacity-50 pointer-events-none' : 'cursor-pointer'}`}>
-                        <ImageIcon className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Galeria</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          disabled={isUploadingCatalogPhoto || isProcessingCatalogPhoto}
-                          onChange={async (e) => {
-                            const file = e.target.files?.[0];
-                            if (file) {
-                              setCatalogPhotoError(null);
-                              setIsProcessingCatalogPhoto(true);
-                              try {
-                                const compressed = await compressImageToBlob(file, 800, 800, 0.7);
-                                revokeCatalogPreviewUrl();
-                                catalogPreviewObjectUrlRef.current = compressed.previewUrl;
-                                setCatalogFotoUrl(compressed.previewUrl);
-                                setCatalogPendingPhotoBlob(compressed.blob);
-                              } catch (err: any) {
-                                console.warn('Erro ao processar imagem do catálogo:', err);
-                                setCatalogPhotoError(err?.message || 'Não foi possível processar a imagem selecionada.');
-                              } finally {
-                                setIsProcessingCatalogPhoto(false);
-                              }
-                            }
-                            e.target.value = '';
-                          }}
-                          className="hidden"
+                  <div className="flex items-center gap-2.5">
+                    {catalogFotoUrl ? (
+                      <div className="relative w-16 h-16 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 shrink-0">
+                        <img
+                          src={catalogFotoUrl}
+                          alt="Foto do produto"
+                          className="w-full h-full object-cover"
                         />
-                      </label>
-                    </div>
+                        {isUploadingCatalogPhoto && (
+                          <div className="absolute inset-0 bg-slate-900/60 flex items-center justify-center">
+                            <Loader2 className="w-4 h-4 text-white animate-spin" />
+                          </div>
+                        )}
+                        {!isUploadingCatalogPhoto && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              revokeCatalogPreviewUrl();
+                              setCatalogPendingPhotoBlob(null);
+                              setCatalogPhotoError(null);
+                              setCatalogFotoUrl('');
+                            }}
+                            className="absolute top-0 right-0 p-1 bg-rose-600 hover:bg-rose-700 text-white rounded-bl-lg transition-colors cursor-pointer"
+                            title="Remover foto"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="w-16 h-16 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 flex items-center justify-center text-slate-500 dark:text-slate-400 shrink-0">
+                        {isProcessingCatalogPhoto ? (
+                          <Loader2 className="w-5 h-5 text-blue-600 dark:text-blue-400 animate-spin" />
+                        ) : (
+                          <Archive className="w-6 h-6" />
+                        )}
+                      </div>
+                    )}
+
+                    <label
+                      className={`w-10 h-10 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-blue-600 dark:text-blue-400 flex items-center justify-center transition-colors shrink-0 ${(isUploadingCatalogPhoto || isProcessingCatalogPhoto) ? 'opacity-50 pointer-events-none' : 'cursor-pointer'}`}
+                      title="Enviar imagem da galeria"
+                    >
+                      <Upload className="w-4.5 h-4.5" />
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={isUploadingCatalogPhoto || isProcessingCatalogPhoto}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            setCatalogPhotoError(null);
+                            setIsProcessingCatalogPhoto(true);
+                            try {
+                              const compressed = await compressImageToBlob(file, 800, 800, 0.7);
+                              revokeCatalogPreviewUrl();
+                              catalogPreviewObjectUrlRef.current = compressed.previewUrl;
+                              setCatalogFotoUrl(compressed.previewUrl);
+                              setCatalogPendingPhotoBlob(compressed.blob);
+                            } catch (err: any) {
+                              console.warn('Erro ao processar imagem do catálogo:', err);
+                              setCatalogPhotoError(err?.message || 'Não foi possível processar a imagem selecionada.');
+                            } finally {
+                              setIsProcessingCatalogPhoto(false);
+                            }
+                          }
+                          e.target.value = '';
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={isUploadingCatalogPhoto || isProcessingCatalogPhoto}
+                      onClick={() => setIsCatalogCameraOpen(true)}
+                      className="w-10 h-10 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 disabled:opacity-50 text-blue-600 dark:text-blue-400 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                      title="Tirar foto com a câmera"
+                    >
+                      <Camera className="w-4.5 h-4.5" />
+                    </button>
                   </div>
+
                   {catalogPhotoError && (
-                    <div className="mt-2 p-2.5 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/60 rounded-xl flex items-start gap-2 text-xs text-rose-800 dark:text-rose-300">
+                    <div className="mt-2.5 p-2.5 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/60 rounded-xl flex items-start gap-2 text-xs text-rose-800 dark:text-rose-300">
                       <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                       <span className="flex-1 leading-snug font-medium">{catalogPhotoError}</span>
                     </div>
@@ -2993,29 +3120,29 @@ service firebase.storage {
               </div>
 
               {/* Modal Footer */}
-              <div className="p-4 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2.5 shrink-0">
+              <div className="px-5 py-4 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 flex items-center gap-3 shrink-0">
                 <button
                   type="button"
                   disabled={isUploadingCatalogPhoto}
                   onClick={() => setShowCatalogForm(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 text-slate-600 dark:text-slate-300 text-xs font-bold transition-colors cursor-pointer"
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isUploadingCatalogPhoto || isProcessingCatalogPhoto}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-2xs flex items-center gap-1.5"
+                  className="flex-1 py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
                   {isUploadingCatalogPhoto ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Enviando foto...</span>
+                      <span>Enviando...</span>
                     </>
                   ) : (
                     <>
                       <Check className="w-4 h-4 stroke-[2.5]" />
-                      <span>{editingCatalogItem ? 'Salvar Alterações na Base' : 'Cadastrar na Base Permanente'}</span>
+                      <span>Salvar Produto</span>
                     </>
                   )}
                 </button>

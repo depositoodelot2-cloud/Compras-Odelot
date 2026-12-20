@@ -14,7 +14,13 @@ import {
   getDocFromServer,
   query,
   where,
-  writeBatch
+  orderBy,
+  limit,
+  startAfter,
+  getCountFromServer,
+  writeBatch,
+  type QueryDocumentSnapshot,
+  type DocumentData,
 } from 'firebase/firestore';
 import {
   getAuth,
@@ -36,7 +42,22 @@ import {
   deleteObject
 } from 'firebase/storage';
 
-export { doc, getDoc, collection, setDoc, deleteDoc, onSnapshot, getDocs, query, where };
+export {
+  doc,
+  getDoc,
+  collection,
+  setDoc,
+  deleteDoc,
+  onSnapshot,
+  getDocs,
+  query,
+  where,
+  orderBy,
+  limit,
+  startAfter,
+  getCountFromServer,
+};
+export type { QueryDocumentSnapshot, DocumentData };
 import firebaseConfig from '../firebase-applet-config.json';
 import { PurchaseList, ProductItem, Supplier, SupplierQuote, UserProfile, CatalogProduct } from './types';
 import { blobToCompactDataUrl } from './utils/imageUtils';
@@ -575,6 +596,51 @@ function mergePendingWithRemote<T extends { id: string }>(
     persistPendingQueues();
   }
   return filteredRemote;
+}
+
+/**
+ * Applies pending local writes/deletes onto a paginated slice of Firestore items.
+ * When `includeUnloadedWrites` is true (e.g. page 1 or full search), newly created
+ * local items not yet returned by Firestore are also merged in.
+ */
+export function applyPendingMutationsToPage<T extends { id: string }>(
+  collectionName: string,
+  items: T[],
+  includeUnloadedWrites: boolean = false
+): T[] {
+  const deleteSet = pendingLocalDeletes[collectionName];
+  const writeMap = pendingLocalWrites[collectionName];
+
+  let result =
+    deleteSet && deleteSet.size > 0
+      ? items.filter((item) => !deleteSet.has(item.id))
+      : [...items];
+
+  if (writeMap && writeMap.size > 0) {
+    const idxById = new Map<string, number>();
+    result.forEach((item, idx) => idxById.set(item.id, idx));
+
+    writeMap.forEach((entry, id) => {
+      if (deleteSet?.has(id)) return;
+      const existingIdx = idxById.get(id);
+      if (existingIdx !== undefined) {
+        result[existingIdx] = { ...result[existingIdx], ...entry.item } as T;
+      } else if (includeUnloadedWrites && entry.item) {
+        idxById.set(id, result.length);
+        result.push(entry.item as T);
+      }
+    });
+  }
+
+  return result;
+}
+
+export function getPendingDeletesForCollection(collectionName: string): Set<string> {
+  return new Set(pendingLocalDeletes[collectionName] || []);
+}
+
+export function getPendingWritesCount(collectionName: string): number {
+  return pendingLocalWrites[collectionName]?.size || 0;
 }
 
 function raceWithTimeout<T>(promise: Promise<T>, ms: number): Promise<T | 'timeout'> {

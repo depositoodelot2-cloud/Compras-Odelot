@@ -1259,39 +1259,39 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 w-full h-full bg-slate-50 dark:bg-slate-950 overflow-hidden relative transition-colors">
-      {/* Top Header matching Screenshot 3 - FIXO NO TOPO */}
-      <div className="shrink-0 z-30 bg-[#0f172a] dark:bg-slate-950 dark:border-b dark:border-slate-800 text-white px-4 py-3 shadow-md w-full min-w-0">
+      {/* Top Header - FIXO NO TOPO */}
+      <div className="shrink-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 text-slate-900 dark:text-white px-4 py-3 shadow-2xs w-full min-w-0 transition-colors">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <button
               onClick={onBackToList}
-              className="w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-200 transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
               title="Voltar para a Lista"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-            <div className="w-9 h-9 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-full bg-emerald-50 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center">
               <DollarSign className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-base font-black tracking-tight text-white flex items-center gap-1.5">
+              <h1 className="text-base font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-1.5">
                 <span>Cotações</span>
               </h1>
-              <p className="text-[10px] text-slate-400">Lançamento e envio para fornecedores</p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">Lançamento e envio para fornecedores</p>
             </div>
           </div>
 
           {/* Top header buttons removed per user request */}
         </div>
 
-        {/* Sub Tabs matching Screenshot 3: $ Cotar, 🏆 Disputa (3), 📑 Listas (2) */}
-        <div className="flex items-center gap-2 mt-3 pt-2 border-t border-slate-800">
+        {/* Sub Tabs: $ Cotar, 🏆 Disputa (n), 📑 Pedidos (n) */}
+        <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800">
           <button
             onClick={() => handleSelectSubTab('cotar')}
-            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
               subTab === 'cotar'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+                ? 'bg-blue-100 text-blue-700 border-blue-200 shadow-2xs dark:bg-blue-900/50 dark:text-blue-200 dark:border-blue-700/60'
+                : 'bg-slate-100 text-slate-700 border-transparent hover:bg-slate-200 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-800'
             }`}
           >
             <DollarSign className="w-3.5 h-3.5" />
@@ -1300,13 +1300,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
           <button
             onClick={() => handleSelectSubTab('disputa')}
-            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
               subTab === 'disputa'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+                ? 'bg-blue-100 text-blue-700 border-blue-200 shadow-2xs dark:bg-blue-900/50 dark:text-blue-200 dark:border-blue-700/60'
+                : 'bg-slate-100 text-slate-700 border-transparent hover:bg-slate-200 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-800'
             }`}
           >
-            <Trophy className="w-3.5 h-3.5 text-amber-400" />
+            <Trophy className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
             <span>Disputa</span>
             <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-emerald-500 text-white">
               {quotesForList.length}
@@ -1315,13 +1315,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
           <button
             onClick={() => handleSelectSubTab('listas')}
-            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
               subTab === 'listas'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+                ? 'bg-blue-100 text-blue-700 border-blue-200 shadow-2xs dark:bg-blue-900/50 dark:text-blue-200 dark:border-blue-700/60'
+                : 'bg-slate-100 text-slate-700 border-transparent hover:bg-slate-200 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-800'
             }`}
           >
-            <FileText className="w-3.5 h-3.5 text-blue-300" />
+            <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-300" />
             <span>Pedidos</span>
             <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-blue-500 text-white">
               {listProducts.length}
@@ -1833,6 +1833,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                   <img
                                     src={productPhoto}
                                     alt={p.nome}
+                                    loading="lazy"
+                                    decoding="async"
                                     className="w-full h-full object-cover rounded-xl"
                                   />
                                   <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-xl">
@@ -2183,6 +2185,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                   <img
                                     src={productPhoto}
                                     alt={p.nome}
+                                    loading="lazy"
+                                    decoding="async"
                                     className="w-full h-full object-cover rounded-xl"
                                   />
                                   <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-xl">
@@ -2615,6 +2619,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                   <img
                                     src={itemPhoto}
                                     alt={item.product.nome}
+                                    loading="lazy"
+                                    decoding="async"
                                     className="w-full h-full object-cover rounded-xl"
                                   />
                                   <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-xl">

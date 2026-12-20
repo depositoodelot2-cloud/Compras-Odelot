@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   X,
   Search,
@@ -11,14 +11,27 @@ import {
   Sparkles,
   ZoomIn,
   ScanBarcode,
+  Loader2,
 } from 'lucide-react';
 import { CatalogProduct, Priority, PurchaseList, UserProfile } from '../types';
+import {
+  CATALOG_PAGE_SIZE,
+  filterCatalogItems,
+  sortCatalogItems,
+} from '../services/catalogPaginationService';
 import { ImageZoomModal } from './ImageZoomModal';
 
 interface CatalogModalProps {
   isOpen: boolean;
   onClose: () => void;
   catalog: CatalogProduct[];
+  catalogTotalCount?: number | null;
+  catalogHasMore?: boolean;
+  catalogIsLoadingInitial?: boolean;
+  catalogIsLoadingMore?: boolean;
+  catalogIsLoadingAll?: boolean;
+  onLoadMoreCatalog?: () => void | Promise<void>;
+  onEnsureAllCatalogLoaded?: () => Promise<CatalogProduct[]>;
   activeList: PurchaseList;
   currentUser: UserProfile;
   onAddFromCatalog: (
@@ -33,6 +46,13 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
   isOpen,
   onClose,
   catalog,
+  catalogTotalCount = null,
+  catalogHasMore = false,
+  catalogIsLoadingInitial = false,
+  catalogIsLoadingMore = false,
+  catalogIsLoadingAll = false,
+  onLoadMoreCatalog,
+  onEnsureAllCatalogLoaded,
   activeList,
   currentUser,
   onAddFromCatalog,
@@ -47,22 +67,92 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
   const [addedItemIds, setAddedItemIds] = useState<Record<string, boolean>>({});
   const [zoomedCatalogProduct, setZoomedCatalogProduct] = useState<CatalogProduct | null>(null);
   const isAddingRef = useRef<Record<string, boolean>>({});
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const [searchVisibleCount, setSearchVisibleCount] = useState<number>(CATALOG_PAGE_SIZE);
+  const searchEnsureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const trimmedSearch = searchTerm.trim();
+  const isSearching = trimmedSearch.length > 0;
+
+  useEffect(() => {
+    setSearchVisibleCount(CATALOG_PAGE_SIZE);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [trimmedSearch]);
+
+  useEffect(() => {
+    if (searchEnsureTimerRef.current) {
+      clearTimeout(searchEnsureTimerRef.current);
+      searchEnsureTimerRef.current = null;
+    }
+    if (isSearching && catalogHasMore && onEnsureAllCatalogLoaded) {
+      searchEnsureTimerRef.current = setTimeout(() => {
+        void onEnsureAllCatalogLoaded();
+      }, 250);
+    }
+    return () => {
+      if (searchEnsureTimerRef.current) {
+        clearTimeout(searchEnsureTimerRef.current);
+        searchEnsureTimerRef.current = null;
+      }
+    };
+  }, [trimmedSearch, isSearching, catalogHasMore, onEnsureAllCatalogLoaded]);
+
+  const filteredSorted = useMemo(() => {
+    const list = isSearching ? filterCatalogItems(catalog, trimmedSearch) : catalog;
+    return sortCatalogItems(list);
+  }, [catalog, isSearching, trimmedSearch]);
+
+  const filtered = useMemo(
+    () => (isSearching ? filteredSorted.slice(0, searchVisibleCount) : filteredSorted),
+    [filteredSorted, isSearching, searchVisibleCount]
+  );
+
+  const hasMoreVisible = isSearching
+    ? filteredSorted.length > searchVisibleCount || catalogHasMore
+    : catalogHasMore;
+
+  useEffect(() => {
+    if (!isOpen || !hasMoreVisible) return;
+    const sentinel = sentinelRef.current;
+    const root = scrollContainerRef.current;
+    if (!sentinel || !root) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        if (isSearching) {
+          if (filteredSorted.length > searchVisibleCount) {
+            setSearchVisibleCount((prev) => prev + CATALOG_PAGE_SIZE);
+          } else if (catalogHasMore && onEnsureAllCatalogLoaded && !catalogIsLoadingAll) {
+            void onEnsureAllCatalogLoaded();
+          }
+        } else if (catalogHasMore && onLoadMoreCatalog && !catalogIsLoadingMore && !catalogIsLoadingInitial) {
+          void onLoadMoreCatalog();
+        }
+      },
+      { root, rootMargin: '250px 0px', threshold: 0.01 }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [
+    isOpen,
+    hasMoreVisible,
+    isSearching,
+    filteredSorted.length,
+    searchVisibleCount,
+    catalogHasMore,
+    catalogIsLoadingMore,
+    catalogIsLoadingInitial,
+    catalogIsLoadingAll,
+    onLoadMoreCatalog,
+    onEnsureAllCatalogLoaded,
+  ]);
 
   if (!isOpen) return null;
-
-  const filtered = catalog
-    .filter(
-      (c) =>
-        c.nome.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        c.marcaPadrao.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        c.fabricaSugerida.toLowerCase().includes(searchTerm.toLowerCase())
-    )
-    .sort((a, b) =>
-      (a.nome || '').trim().localeCompare((b.nome || '').trim(), 'pt-BR', {
-        sensitivity: 'base',
-        numeric: true,
-      })
-    );
 
   const handleQuickAdd = async (item: CatalogProduct) => {
     if (!activeList?.id) return;
@@ -122,7 +212,7 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
+        <div ref={scrollContainerRef} className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
           {/* Search & Actions */}
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
@@ -204,10 +294,26 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
           )}
 
           {/* List of Catalog Products matching image.png */}
+          <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400 px-1">
+            <span>
+              Produtos ({catalogTotalCount !== null ? catalogTotalCount : catalog.length} itens)
+            </span>
+            {catalogIsLoadingAll && (
+              <span className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-semibold">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>Buscando tudo...</span>
+              </span>
+            )}
+          </div>
           <div className="space-y-2 pl-1.5 pt-1">
-            {filtered.length === 0 ? (
+            {catalogIsLoadingInitial && catalog.length === 0 ? (
+              <div className="text-center py-10 text-xs text-slate-500 dark:text-slate-400 flex flex-col items-center gap-2">
+                <Loader2 className="w-5 h-5 animate-spin text-blue-600 dark:text-blue-400" />
+                <span>Carregando produtos...</span>
+              </div>
+            ) : filtered.length === 0 ? (
               <div className="text-center py-8 text-xs text-slate-400 dark:text-slate-500">
-                Nenhum produto correspondente na base de dados.
+                {catalogIsLoadingAll ? 'Pesquisando em todos os produtos...' : 'Nenhum produto correspondente na base de dados.'}
               </div>
             ) : (
               filtered.map((item, idx) => {
@@ -267,6 +373,8 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
                               <img
                                 src={item.fotoUrl}
                                 alt={item.nome}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-full h-full object-cover rounded-lg group-hover:scale-105 transition-transform"
                               />
                               <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-lg">
@@ -332,6 +440,38 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
               })
             )}
           </div>
+          {!catalogIsLoadingInitial && filtered.length > 0 && (
+            <div ref={sentinelRef} className="py-3 flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {catalogIsLoadingMore || catalogIsLoadingAll ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />
+                  <span>{catalogIsLoadingAll ? 'Buscando em toda a base...' : 'Carregando mais produtos...'}</span>
+                </>
+              ) : hasMoreVisible ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isSearching) {
+                      if (filteredSorted.length > searchVisibleCount) {
+                        setSearchVisibleCount((prev) => prev + CATALOG_PAGE_SIZE);
+                      } else if (onEnsureAllCatalogLoaded) {
+                        void onEnsureAllCatalogLoaded();
+                      }
+                    } else if (onLoadMoreCatalog) {
+                      void onLoadMoreCatalog();
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                >
+                  Carregar mais produtos
+                </button>
+              ) : (
+                <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                  Todos os {filtered.length} produtos exibidos
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Footer */}

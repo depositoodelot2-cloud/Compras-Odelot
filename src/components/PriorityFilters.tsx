@@ -119,8 +119,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                 }}
                 className={`h-full min-h-[38px] px-2.5 sm:px-3 rounded-2xl border flex items-center gap-1.5 text-xs font-extrabold shadow-2xs transition-all cursor-pointer active:scale-[0.98] ${
                   activeSublist
-                    ? 'bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700'
-                    : 'border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/90 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300'
+                    ? 'bg-blue-100 border-blue-200 text-blue-700 hover:bg-blue-200 dark:bg-blue-900/50 dark:border-blue-700/60 dark:text-blue-200 dark:hover:bg-blue-900/70'
+                    : 'border-blue-200 dark:border-blue-800/80 bg-blue-50/90 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/70 text-blue-700 dark:text-blue-300'
                 }`}
                 title="Escolher qual sublista exibir na Lista de Compras"
               >
@@ -129,14 +129,14 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                   {activeSublist ? activeSublist.nome : 'Sublistas'}
                 </span>
                 {!activeSublist && sublistsCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black leading-none">
+                  <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-black leading-none">
                     {sublistsCount}
                   </span>
                 )}
                 <ChevronDown
                   className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
                     isSublistDropdownOpen ? 'rotate-180' : ''
-                  } ${activeSublist ? 'text-indigo-100' : 'text-indigo-500 dark:text-indigo-400'}`}
+                  } text-blue-500 dark:text-blue-300`}
                 />
               </button>
 
@@ -235,8 +235,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
           onClick={() => onSelectPriority('total')}
           className={`flex-1 min-w-[50px] sm:min-w-[56px] py-1.5 px-1 sm:px-2 rounded-full text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
             selectedPriority === 'total'
-              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100 ring-2 ring-slate-400/40'
-              : 'bg-slate-800 text-slate-100 border-slate-700 hover:bg-slate-900 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700 dark:hover:bg-slate-700'
+              ? 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-500 ring-2 ring-slate-300/60 dark:ring-slate-500/40'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-700 dark:hover:bg-slate-800'
           }`}
         >
           T <span className="font-semibold text-[11px] opacity-90">({priorityCounts.total})</span>
@@ -247,8 +247,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
           onClick={() => onSelectPriority('cotacao')}
           className={`flex-1 min-w-[58px] py-1.5 px-2 rounded-full text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
             selectedPriority === 'cotacao'
-              ? 'bg-amber-600 text-white border-amber-600 ring-2 ring-amber-300 dark:ring-amber-700'
-              : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70 dark:hover:bg-amber-900/50'
+              ? 'bg-amber-100 text-amber-800 border-amber-300 ring-2 ring-amber-200/80 dark:bg-amber-900/50 dark:text-amber-200 dark:border-amber-700 dark:ring-amber-800/50'
+              : 'bg-white text-amber-700 border-slate-200 hover:bg-amber-50/70 dark:bg-slate-900 dark:text-amber-300 dark:border-slate-700 dark:hover:bg-amber-950/40'
           }`}
         >
           C <span className="font-semibold text-[11px] opacity-90">({priorityCounts.cotacao})</span>
@@ -259,8 +259,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
           onClick={() => onSelectPriority('urgente')}
           className={`flex-1 min-w-[58px] py-1.5 px-2 rounded-full text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
             selectedPriority === 'urgente'
-              ? 'bg-rose-600 text-white border-rose-600 ring-2 ring-rose-300 dark:ring-rose-700 animate-pulse'
-              : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70 dark:hover:bg-rose-900/50'
+              ? 'bg-rose-100 text-rose-800 border-rose-300 ring-2 ring-rose-200/80 dark:bg-rose-900/50 dark:text-rose-200 dark:border-rose-700 dark:ring-rose-800/50 animate-pulse'
+              : 'bg-white text-rose-700 border-slate-200 hover:bg-rose-50/70 dark:bg-slate-900 dark:text-rose-300 dark:border-slate-700 dark:hover:bg-rose-950/40'
           }`}
         >
           U <span className="font-semibold text-[11px] opacity-90">({priorityCounts.urgente})</span>
@@ -271,8 +271,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
           onClick={() => onSelectPriority('novo')}
           className={`flex-1 min-w-[58px] py-1.5 px-2 rounded-full text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
             selectedPriority === 'novo'
-              ? 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-300 dark:ring-emerald-700'
-              : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70 dark:hover:bg-emerald-900/50'
+              ? 'bg-emerald-100 text-emerald-800 border-emerald-300 ring-2 ring-emerald-200/80 dark:bg-emerald-900/50 dark:text-emerald-200 dark:border-emerald-700 dark:ring-emerald-800/50'
+              : 'bg-white text-emerald-700 border-slate-200 hover:bg-emerald-50/70 dark:bg-slate-900 dark:text-emerald-300 dark:border-slate-700 dark:hover:bg-emerald-950/40'
           }`}
         >
           N <span className="font-semibold text-[11px] opacity-90">({priorityCounts.novo})</span>
@@ -283,8 +283,8 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
           onClick={() => onSelectPriority('fixo')}
           className={`flex-1 min-w-[58px] py-1.5 px-2 rounded-full text-xs font-bold transition-all text-center cursor-pointer shadow-2xs border ${
             selectedPriority === 'fixo'
-              ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-300 dark:ring-blue-700'
-              : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800/70 dark:hover:bg-blue-900/50'
+              ? 'bg-blue-100 text-blue-800 border-blue-300 ring-2 ring-blue-200/80 dark:bg-blue-900/50 dark:text-blue-200 dark:border-blue-700 dark:ring-blue-800/50'
+              : 'bg-white text-blue-700 border-slate-200 hover:bg-blue-50/70 dark:bg-slate-900 dark:text-blue-300 dark:border-slate-700 dark:hover:bg-blue-950/40'
           }`}
         >
           F <span className="font-semibold text-[11px] opacity-90">({priorityCounts.fixo})</span>

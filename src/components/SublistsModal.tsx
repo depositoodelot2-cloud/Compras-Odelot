@@ -864,6 +864,8 @@ export const SublistsModal: React.FC<SublistsModalProps> = ({
                             <img
                               src={item.fotoUrl}
                               alt={item.nome}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                             />
                           ) : (

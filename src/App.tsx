@@ -48,7 +48,17 @@ import {
   isFirebaseStorageUrl,
   isBlobImageUrl,
   isQuotaExhausted,
+  type QueryDocumentSnapshot,
+  type DocumentData,
 } from './firebase';
+import {
+  CATALOG_PAGE_SIZE,
+  fetchCatalogPage,
+  fetchCatalogTotalCount,
+  fetchRemainingCatalogPages,
+  mergeCatalogItems,
+  hydrateCatalogPhotos,
+} from './services/catalogPaginationService';
 import { Header } from './components/Header';
 import { PriorityFilters } from './components/PriorityFilters';
 import { ProductCard, EmptyState } from './components/ProductCard';
@@ -161,6 +171,24 @@ export default function App() {
   const [catalog, setCatalog] = useState<CatalogProduct[]>([]);
   const catalogRef = useRef<CatalogProduct[]>([]);
   catalogRef.current = catalog;
+  const [catalogTotalCount, setCatalogTotalCount] = useState<number | null>(null);
+  const [catalogHasMore, setCatalogHasMore] = useState<boolean>(true);
+  const [catalogIsLoadingInitial, setCatalogIsLoadingInitial] = useState<boolean>(true);
+  const [catalogIsLoadingMore, setCatalogIsLoadingMore] = useState<boolean>(false);
+  const [catalogIsLoadingAll, setCatalogIsLoadingAll] = useState<boolean>(false);
+  const catalogLastDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const catalogHasMoreRef = useRef<boolean>(true);
+  const catalogIsFetchingRef = useRef<boolean>(false);
+  const catalogAllLoadedPromiseRef = useRef<Promise<CatalogProduct[]> | null>(null);
+  const serverCatalogPhotoMapRef = useRef<Map<string, string>>(new Map());
+  const serverCatalogFallbackRef = useRef<CatalogProduct[]>([]);
+  const catalogLoadVersionRef = useRef<number>(0);
+
+  // Incremental rendering pagination for LISTA tab (50 items per batch)
+  const [visibleListCount, setVisibleListCount] = useState<number>(CATALOG_PAGE_SIZE);
+  const listLoadMoreSentinelRef = useRef<HTMLDivElement>(null);
+  const [isListLoadingMore, setIsListLoadingMore] = useState<boolean>(false);
+  const listLoadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   
   // Firebase Auth & Current Logged In User
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -193,6 +221,9 @@ export default function App() {
       if (hash.includes('dashboard')) {
         return 'dashboard';
       }
+      if (hash.includes('catalogo')) {
+        return 'catalogo';
+      }
       if (
         hash.includes('cotacoes') ||
         hash.includes('disputa') ||
@@ -202,11 +233,11 @@ export default function App() {
       ) {
         return 'cotacoes';
       }
-      if (sessionTab === 'cotacoes' || sessionTab === 'lista' || sessionTab === 'dashboard') {
+      if (sessionTab === 'cotacoes' || sessionTab === 'lista' || sessionTab === 'catalogo' || sessionTab === 'dashboard') {
         return sessionTab as AppTab;
       }
       const saved = getLocal<string>(STORAGE_KEYS.CURRENT_TAB, '');
-      if (saved === 'cotacoes' || saved === 'lista' || saved === 'dashboard') {
+      if (saved === 'cotacoes' || saved === 'lista' || saved === 'catalogo' || saved === 'dashboard') {
         return saved as AppTab;
       }
     }
@@ -233,6 +264,8 @@ export default function App() {
       if (tab === 'cotacoes') {
         const subTab = getLocal<string>(STORAGE_KEYS.QUOTES_SUBTAB, 'disputa');
         window.location.hash = `#cotacoes/${subTab}`;
+      } else if (tab === 'catalogo') {
+        window.location.hash = '#catalogo';
       } else if (tab === 'dashboard') {
         window.location.hash = '#dashboard';
       } else {
@@ -493,12 +526,72 @@ export default function App() {
       setUsers
     );
 
-    const unsubCatalog = subscribeToCollection<CatalogProduct>(
-      'catalog',
-      STORAGE_KEYS.CATALOG,
-      INITIAL_CATALOG,
-      setCatalog
-    );
+    // Carregamento inicial paginado do Catálogo (apenas os primeiros 50 itens do Firestore)
+    const loadInitialCatalog = async () => {
+      const version = ++catalogLoadVersionRef.current;
+      catalogIsFetchingRef.current = true;
+      setCatalogIsLoadingInitial(true);
+      try {
+        const [page, totalCount] = await Promise.all([
+          fetchCatalogPage({
+            lastDoc: null,
+            pageSize: CATALOG_PAGE_SIZE,
+            photoMap: serverCatalogPhotoMapRef.current,
+          }),
+          fetchCatalogTotalCount(),
+        ]);
+
+        if (version !== catalogLoadVersionRef.current) return;
+
+        if (totalCount !== null) {
+          setCatalogTotalCount(totalCount);
+        }
+
+        if (page.fromQuotaExhausted) {
+          // Fallback seguro se a cota do Firestore estiver esgotada
+          const fallbackItems = serverCatalogFallbackRef.current.length > 0
+            ? serverCatalogFallbackRef.current
+            : getLocal<CatalogProduct[]>(STORAGE_KEYS.CATALOG, []);
+          const initialSlice = fallbackItems.slice(0, CATALOG_PAGE_SIZE);
+          setCatalog(initialSlice);
+          catalogRef.current = initialSlice;
+          setCatalogTotalCount(fallbackItems.length);
+          catalogHasMoreRef.current = fallbackItems.length > initialSlice.length;
+          setCatalogHasMore(catalogHasMoreRef.current);
+          return;
+        }
+
+        catalogLastDocRef.current = page.lastDoc;
+        catalogHasMoreRef.current = page.hasMore;
+        setCatalogHasMore(page.hasMore);
+
+        setCatalog((prev) => {
+          const base = prev.length > 0 && page.items.length === 0 ? prev : page.items;
+          const hydrated = hydrateCatalogPhotos(base, serverCatalogPhotoMapRef.current);
+          catalogRef.current = hydrated;
+          if (totalCount === null) {
+            setCatalogTotalCount(hydrated.length);
+          }
+          return hydrated;
+        });
+      } catch (err) {
+        console.warn('[Firestore] Erro ao carregar primeira página do catálogo:', err);
+        const cachedLocal = getLocal<CatalogProduct[]>(STORAGE_KEYS.CATALOG, []);
+        if (cachedLocal.length > 0 && version === catalogLoadVersionRef.current) {
+          const initialSlice = cachedLocal.slice(0, CATALOG_PAGE_SIZE);
+          setCatalog(initialSlice);
+          catalogRef.current = initialSlice;
+          catalogHasMoreRef.current = false;
+          setCatalogHasMore(false);
+        }
+      } finally {
+        if (version === catalogLoadVersionRef.current) {
+          catalogIsFetchingRef.current = false;
+          setCatalogIsLoadingInitial(false);
+        }
+      }
+    };
+    void loadInitialCatalog();
 
     const unsubDisputes = subscribeToCollection<any>(
       'dispute_selections',
@@ -733,26 +826,26 @@ export default function App() {
             });
           }
           if (Array.isArray(serverDb.catalog) && serverDb.catalog.length > 0) {
+            serverCatalogFallbackRef.current = serverDb.catalog;
+            const serverPhotoMap = new Map<string, string>();
+            serverDb.catalog.forEach((sc: CatalogProduct) => {
+              if (sc.id && sc.fotoUrl) serverPhotoMap.set(sc.id, sc.fotoUrl);
+            });
+            serverCatalogPhotoMapRef.current = serverPhotoMap;
             setCatalog((prev) => {
-              if (prev.length === 0) {
-                setLocal(STORAGE_KEYS.CATALOG, serverDb.catalog);
-                return serverDb.catalog;
+              // Não sobrescreve a paginação com todo o catálogo local;
+              // apenas hidrata fotos ausentes nos itens já carregados ou atua como fallback se a cota acabou.
+              if (prev.length === 0 && isQuotaExhausted()) {
+                const initialSlice = serverDb.catalog.slice(0, CATALOG_PAGE_SIZE);
+                catalogRef.current = initialSlice;
+                setCatalogTotalCount(serverDb.catalog.length);
+                catalogHasMoreRef.current = serverDb.catalog.length > initialSlice.length;
+                setCatalogHasMore(catalogHasMoreRef.current);
+                return initialSlice;
               }
-              const serverPhotoMap = new Map<string, string>();
-              serverDb.catalog.forEach((sc: CatalogProduct) => {
-                if (sc.id && sc.fotoUrl) serverPhotoMap.set(sc.id, sc.fotoUrl);
-              });
-              let hydrated = false;
-              const next = prev.map((c) => {
-                if (!c.fotoUrl && serverPhotoMap.has(c.id)) {
-                  hydrated = true;
-                  return { ...c, fotoUrl: serverPhotoMap.get(c.id) };
-                }
-                return c;
-              });
-              if (hydrated) {
+              const next = hydrateCatalogPhotos(prev, serverPhotoMap);
+              if (next !== prev) {
                 catalogRef.current = next;
-                setLocal(STORAGE_KEYS.CATALOG, next);
                 return next;
               }
               return prev;
@@ -763,14 +856,160 @@ export default function App() {
       .catch(() => {});
 
     return () => {
+      catalogLoadVersionRef.current++;
       unsubLists();
       unsubProducts();
       unsubSuppliers();
       unsubQuotes();
       unsubUsers();
-      unsubCatalog();
       unsubDisputes();
     };
+  }, []);
+
+  // Carrega automaticamente os próximos 50 produtos do Catálogo via startAfter()
+  const loadMoreCatalog = useCallback(async () => {
+    if (catalogIsFetchingRef.current || !catalogHasMoreRef.current) return;
+    if (catalogAllLoadedPromiseRef.current) {
+      await catalogAllLoadedPromiseRef.current;
+      return;
+    }
+
+    // Fallback caso a cota do Firestore esteja esgotada
+    if (isQuotaExhausted()) {
+      const fallbackAll =
+        serverCatalogFallbackRef.current.length > 0
+          ? serverCatalogFallbackRef.current
+          : getLocal<CatalogProduct[]>(STORAGE_KEYS.CATALOG, []);
+      if (fallbackAll.length > catalogRef.current.length) {
+        const nextSlice = fallbackAll.slice(0, catalogRef.current.length + CATALOG_PAGE_SIZE);
+        setCatalog(nextSlice);
+        catalogRef.current = nextSlice;
+        catalogHasMoreRef.current = nextSlice.length < fallbackAll.length;
+        setCatalogHasMore(catalogHasMoreRef.current);
+      } else {
+        catalogHasMoreRef.current = false;
+        setCatalogHasMore(false);
+      }
+      return;
+    }
+
+    const version = catalogLoadVersionRef.current;
+    catalogIsFetchingRef.current = true;
+    setCatalogIsLoadingMore(true);
+
+    try {
+      const page = await fetchCatalogPage({
+        lastDoc: catalogLastDocRef.current,
+        pageSize: CATALOG_PAGE_SIZE,
+        photoMap: serverCatalogPhotoMapRef.current,
+      });
+
+      if (version !== catalogLoadVersionRef.current) return;
+
+      if (page.fromQuotaExhausted) {
+        catalogHasMoreRef.current = false;
+        setCatalogHasMore(false);
+        return;
+      }
+
+      const prevLastDocId = catalogLastDocRef.current?.id || null;
+      const newLastDocId = page.lastDoc?.id || null;
+      const cursorAdvanced = Boolean(newLastDocId && newLastDocId !== prevLastDocId);
+
+      const { merged, addedCount } = mergeCatalogItems(catalogRef.current, page.items);
+      catalogRef.current = merged;
+      setCatalog(merged);
+
+      catalogLastDocRef.current = page.lastDoc;
+      const nextHasMore =
+        page.hasMore &&
+        cursorAdvanced &&
+        (addedCount > 0 || (page.rawDocCount ?? page.items.length) === CATALOG_PAGE_SIZE);
+      catalogHasMoreRef.current = nextHasMore;
+      setCatalogHasMore(nextHasMore);
+    } catch (err) {
+      console.warn('[Firestore] Erro ao carregar próxima página do catálogo:', err);
+    } finally {
+      if (version === catalogLoadVersionRef.current) {
+        catalogIsFetchingRef.current = false;
+        setCatalogIsLoadingMore(false);
+      }
+    }
+  }, []);
+
+  // Garante que todo o catálogo restante seja carregado sob demanda (pesquisa/migração/autocomplete)
+  // reutilizando tudo que já está na memória via startAfter(lastDoc) sem leituras duplicadas.
+  const ensureAllCatalogLoaded = useCallback(async (): Promise<CatalogProduct[]> => {
+    if (!catalogHasMoreRef.current) {
+      return catalogRef.current;
+    }
+    if (catalogAllLoadedPromiseRef.current) {
+      return catalogAllLoadedPromiseRef.current;
+    }
+
+    const version = catalogLoadVersionRef.current;
+    const task = (async (): Promise<CatalogProduct[]> => {
+      // Aguarda qualquer página em andamento antes de iniciar o cursor restante
+      while (catalogIsFetchingRef.current) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      if (!catalogHasMoreRef.current) {
+        return catalogRef.current;
+      }
+
+      if (isQuotaExhausted()) {
+        const fallbackAll =
+          serverCatalogFallbackRef.current.length > 0
+            ? serverCatalogFallbackRef.current
+            : getLocal<CatalogProduct[]>(STORAGE_KEYS.CATALOG, []);
+        const { merged } = mergeCatalogItems(catalogRef.current, fallbackAll);
+        const hydrated = hydrateCatalogPhotos(merged, serverCatalogPhotoMapRef.current);
+        setCatalog(hydrated);
+        catalogRef.current = hydrated;
+        catalogHasMoreRef.current = false;
+        setCatalogHasMore(false);
+        return hydrated;
+      }
+
+      catalogIsFetchingRef.current = true;
+      setCatalogIsLoadingAll(true);
+      try {
+        const result = await fetchRemainingCatalogPages({
+          startAfterDoc: catalogLastDocRef.current,
+          photoMap: serverCatalogPhotoMapRef.current,
+        });
+
+        if (version !== catalogLoadVersionRef.current) {
+          return catalogRef.current;
+        }
+
+        let finalItems = catalogRef.current;
+        if (result.items.length > 0) {
+          const { merged } = mergeCatalogItems(catalogRef.current, result.items);
+          finalItems = hydrateCatalogPhotos(merged, serverCatalogPhotoMapRef.current);
+          setCatalog(finalItems);
+          catalogRef.current = finalItems;
+        }
+
+        catalogLastDocRef.current = result.lastDoc;
+        catalogHasMoreRef.current = false;
+        setCatalogHasMore(false);
+        setCatalogTotalCount((prev) => (prev === null || prev < finalItems.length ? finalItems.length : prev));
+        return finalItems;
+      } catch (err) {
+        console.warn('[Firestore] Erro ao carregar todos os itens do catálogo para pesquisa:', err);
+        return catalogRef.current;
+      } finally {
+        if (version === catalogLoadVersionRef.current) {
+          catalogIsFetchingRef.current = false;
+          setCatalogIsLoadingAll(false);
+          catalogAllLoadedPromiseRef.current = null;
+        }
+      }
+    })();
+
+    catalogAllLoadedPromiseRef.current = task;
+    return task;
   }, []);
 
   // Real-time synchronization helper for quotes from backend
@@ -879,6 +1118,12 @@ export default function App() {
         setLocal(STORAGE_KEYS.CURRENT_TAB, 'dashboard');
         try {
           sessionStorage.setItem('app_session_current_tab', 'dashboard');
+        } catch {}
+      } else if (hash.includes('catalogo')) {
+        setCurrentTab('catalogo');
+        setLocal(STORAGE_KEYS.CURRENT_TAB, 'catalogo');
+        try {
+          sessionStorage.setItem('app_session_current_tab', 'catalogo');
         } catch {}
       } else if (
         hash.includes('cotacoes') ||
@@ -1405,6 +1650,66 @@ export default function App() {
       );
   }, [displayedListProducts, selectedPriority, selectedUserId, searchTerm]);
 
+  // Reset LISTA incremental pagination back to 50 items when filters, search, list, or sublista change
+  useEffect(() => {
+    setVisibleListCount(CATALOG_PAGE_SIZE);
+    setIsListLoadingMore(false);
+    if (listLoadingTimerRef.current) {
+      clearTimeout(listLoadingTimerRef.current);
+      listLoadingTimerRef.current = null;
+    }
+    if (listScrollContainerRef.current) {
+      listScrollContainerRef.current.scrollTop = 0;
+    }
+  }, [activeList?.id, activeSublistId, selectedPriority, selectedUserId, searchTerm]);
+
+  const displayedPaginatedProducts = useMemo(
+    () => filteredProducts.slice(0, visibleListCount),
+    [filteredProducts, visibleListCount]
+  );
+
+  const hasMoreListProducts = filteredProducts.length > visibleListCount;
+
+  // Automatic Infinite Scroll for LISTA tab (next 50 items when reaching bottom)
+  useEffect(() => {
+    if (currentTab !== 'lista' || !hasMoreListProducts) return;
+    const sentinel = listLoadMoreSentinelRef.current;
+    const root = listScrollContainerRef.current;
+    if (!sentinel || !root) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && !listLoadingTimerRef.current) {
+          setIsListLoadingMore(true);
+          listLoadingTimerRef.current = setTimeout(() => {
+            setVisibleListCount((prev) => prev + CATALOG_PAGE_SIZE);
+            setIsListLoadingMore(false);
+            listLoadingTimerRef.current = null;
+          }, 120);
+        }
+      },
+      {
+        root,
+        rootMargin: '250px 0px',
+        threshold: 0.01,
+      }
+    );
+
+    observer.observe(sentinel);
+    return () => {
+      observer.disconnect();
+    };
+  }, [currentTab, hasMoreListProducts, visibleListCount]);
+
+  // Cleanup LISTA pagination timer on unmount
+  useEffect(() => {
+    return () => {
+      if (listLoadingTimerRef.current) {
+        clearTimeout(listLoadingTimerRef.current);
+      }
+    };
+  }, []);
+
   // Reset multi-selection when switching lists
   useEffect(() => {
     setSelectedProductIds(new Set());
@@ -1806,6 +2111,9 @@ export default function App() {
             ? prev.map((c) => (c.id === catalogItem.id ? catalogItem : c))
             : [...prev, catalogItem];
         catalogRef.current = next;
+        if (idx < 0) {
+          setCatalogTotalCount((count) => (count !== null ? count + 1 : next.length));
+        }
         return next;
       });
       await saveDocument('catalog', STORAGE_KEYS.CATALOG, catalogItem);
@@ -1856,6 +2164,7 @@ export default function App() {
       setCatalog((prev) => {
         const next = [...prev, newCatalogItem];
         catalogRef.current = next;
+        setCatalogTotalCount((count) => (count !== null ? count + 1 : next.length));
         return next;
       });
       await saveDocument('catalog', STORAGE_KEYS.CATALOG, newCatalogItem);
@@ -1946,7 +2255,12 @@ export default function App() {
       }
 
       if (changedCatalogItems.length > 0) {
+        const addedCount = workingCatalog.length - catalog.length;
         setCatalog(workingCatalog);
+        catalogRef.current = workingCatalog;
+        if (addedCount > 0) {
+          setCatalogTotalCount((count) => (count !== null ? count + addedCount : workingCatalog.length));
+        }
         await saveDocumentsBatch('catalog', STORAGE_KEYS.CATALOG, changedCatalogItems);
       }
     },
@@ -2792,16 +3106,30 @@ export default function App() {
           ? prev.map((c) => (c.id === catItem.id ? catItem : c))
           : [...prev, catItem];
       catalogRef.current = next;
+      if (idx < 0) {
+        setCatalogTotalCount((count) => (count !== null ? count + 1 : next.length));
+      }
       return next;
     });
+    if (catItem.fotoUrl) {
+      serverCatalogPhotoMapRef.current.set(catItem.id, catItem.fotoUrl);
+    } else {
+      serverCatalogPhotoMapRef.current.delete(catItem.id);
+    }
     await saveDocument('catalog', STORAGE_KEYS.CATALOG, catItem);
   };
 
   // Delete item from permanent catalog
   const handleDeleteCatalogItem = async (catalogId: string) => {
-    const targetCat = catalog.find((c) => c.id === catalogId);
-    const remainingCatalog = catalog.filter((c) => c.id !== catalogId);
+    const targetCat = catalogRef.current.find((c) => c.id === catalogId);
+    const remainingCatalog = catalogRef.current.filter((c) => c.id !== catalogId);
+    const didRemove = remainingCatalog.length < catalogRef.current.length;
     setCatalog(remainingCatalog);
+    catalogRef.current = remainingCatalog;
+    if (didRemove) {
+      setCatalogTotalCount((count) => (count !== null ? Math.max(0, count - 1) : remainingCatalog.length));
+    }
+    serverCatalogPhotoMapRef.current.delete(catalogId);
     await removeDocument('catalog', STORAGE_KEYS.CATALOG, catalogId);
 
     if (targetCat?.fotoUrl && isFirebaseStorageUrl(targetCat.fotoUrl)) {
@@ -3135,7 +3463,7 @@ export default function App() {
                 )
               ) : (
                 <div className="w-full px-3.5 sm:px-4 py-2 space-y-2">
-                  {filteredProducts.map((product, idx) => (
+                  {displayedPaginatedProducts.map((product, idx) => (
                     <ProductCard
                       key={product.id}
                       product={product}
@@ -3162,6 +3490,28 @@ export default function App() {
                       }}
                     />
                   ))}
+
+                  {hasMoreListProducts && (
+                    <div
+                      ref={listLoadMoreSentinelRef}
+                      className="py-3 flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400"
+                    >
+                      {isListLoadingMore ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+                          <span>Carregando mais produtos...</span>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setVisibleListCount((prev) => prev + CATALOG_PAGE_SIZE)}
+                          className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                        >
+                          Mostrar mais ({filteredProducts.length - visibleListCount} restantes)
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -3256,7 +3606,44 @@ export default function App() {
           </div>
         )}
 
-        {/* VIEW 3: TAB DASHBOARD EXECUTIVO */}
+        {/* VIEW 3: TAB CATÁLOGO DE PRODUTOS */}
+        {currentTab === 'catalogo' && (
+          <AdminModal
+            isOpen={true}
+            embeddedCatalogMode={true}
+            onClose={() => handleSelectTab('lista')}
+            users={users}
+            currentUser={currentUser}
+            onSwitchUser={handleSwitchUser}
+            onSaveUser={handleSaveUser}
+            onDeleteUser={handleDeleteUser}
+            suppliers={suppliers}
+            onSaveSupplier={handleSaveSupplier}
+            onDeleteSupplier={handleDeleteSupplier}
+            activeList={activeList}
+            activeSublist={activeSublist}
+            activeSublistItems={activeSublistItems}
+            lists={lists}
+            products={products}
+            catalog={catalog}
+            catalogTotalCount={catalogTotalCount}
+            catalogHasMore={catalogHasMore}
+            catalogIsLoadingInitial={catalogIsLoadingInitial}
+            catalogIsLoadingMore={catalogIsLoadingMore}
+            catalogIsLoadingAll={catalogIsLoadingAll}
+            onLoadMoreCatalog={loadMoreCatalog}
+            onEnsureAllCatalogLoaded={ensureAllCatalogLoaded}
+            onImportProducts={handleImportProducts}
+            initialTab="catalogo"
+            onAddFromCatalog={handleAddFromCatalog}
+            onSaveCatalogItem={handleSaveToCatalog}
+            onDeleteCatalogItem={handleDeleteCatalogItem}
+            onOpenClearCache={() => setIsClearCacheOpen(true)}
+            onUpdateMigratedPhoto={handleUpdateMigratedPhoto}
+          />
+        )}
+
+        {/* VIEW 4: TAB DASHBOARD EXECUTIVO */}
         {currentTab === 'dashboard' && (
           <div className="flex-1 flex flex-col min-h-0 w-full overflow-hidden relative">
             <DashboardView
@@ -3367,6 +3754,7 @@ export default function App() {
             users={users}
             currentUser={currentUser}
             catalog={catalog}
+            onEnsureAllCatalogLoaded={ensureAllCatalogLoaded}
             targetSublistName={activeSublist?.nome}
             onOpenNewUser={() => setIsUserSwitchOpen(true)}
             onEditUser={handleOpenEditUser}
@@ -3429,6 +3817,13 @@ export default function App() {
             isOpen={isCatalogOpen}
             onClose={() => setIsCatalogOpen(false)}
             catalog={catalog}
+            catalogTotalCount={catalogTotalCount}
+            catalogHasMore={catalogHasMore}
+            catalogIsLoadingInitial={catalogIsLoadingInitial}
+            catalogIsLoadingMore={catalogIsLoadingMore}
+            catalogIsLoadingAll={catalogIsLoadingAll}
+            onLoadMoreCatalog={loadMoreCatalog}
+            onEnsureAllCatalogLoaded={ensureAllCatalogLoaded}
             activeList={activeList}
             currentUser={currentUser}
             onAddFromCatalog={handleAddFromCatalog}
@@ -3459,6 +3854,13 @@ export default function App() {
             lists={lists}
             products={products}
             catalog={catalog}
+            catalogTotalCount={catalogTotalCount}
+            catalogHasMore={catalogHasMore}
+            catalogIsLoadingInitial={catalogIsLoadingInitial}
+            catalogIsLoadingMore={catalogIsLoadingMore}
+            catalogIsLoadingAll={catalogIsLoadingAll}
+            onLoadMoreCatalog={loadMoreCatalog}
+            onEnsureAllCatalogLoaded={ensureAllCatalogLoaded}
             onImportProducts={handleImportProducts}
             initialTab={adminInitialTab}
             initialUserToEdit={adminInitialUserToEdit}

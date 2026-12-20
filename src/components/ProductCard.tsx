@@ -288,6 +288,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             <img
               src={product.fotoUrl}
               alt={product.nome}
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover rounded-lg group-hover:scale-105 transition-transform"
             />
             <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-lg">

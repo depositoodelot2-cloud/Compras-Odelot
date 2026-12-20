@@ -678,6 +678,8 @@ export const SupplierPortalView: React.FC<SupplierPortalViewProps> = ({
                                 <img
                                   src={productPhoto}
                                   alt={p.nome}
+                                  loading="lazy"
+                                  decoding="async"
                                   className="w-full h-full object-cover rounded-xl"
                                 />
                                 <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-xl">
