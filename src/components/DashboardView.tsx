@@ -823,7 +823,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Top Toolbar: Title + List Filter + Refresh */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight leading-tight">
+            <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight leading-tight">
               Dashboard Executivo
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">

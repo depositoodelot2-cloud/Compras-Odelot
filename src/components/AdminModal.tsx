@@ -1166,7 +1166,7 @@ service firebase.storage {
                 <Package className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <h1 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 leading-tight truncate">
+                <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight leading-tight truncate">
                   Catálogo de Produtos
                 </h1>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">

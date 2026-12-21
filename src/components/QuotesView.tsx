@@ -1274,7 +1274,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
               <DollarSign className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-base font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-1.5">
+              <h1 className="text-xl sm:text-2xl font-black tracking-tight leading-tight text-slate-900 dark:text-white flex items-center gap-1.5">
                 <span>Cotações</span>
               </h1>
               <p className="text-[10px] text-slate-500 dark:text-slate-400">Lançamento e envio para fornecedores</p>
@@ -1338,70 +1338,53 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         {/* SUBTAB 1: COTAR */}
         {subTab === 'cotar' && (
           <>
-            {/* Card 1: LISTA DE COMPRAS ATIVA matching Screenshot 3 */}
-            <div className="relative z-20 p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-2xs transition-colors">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400"></span>
-                  Lista de Compras Ativa:
+            {/* Card 1: COTAÇÃO e LISTA */}
+            <div className="relative z-20 p-3.5 sm:p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-2xs transition-colors">
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                <span className="w-[82px] shrink-0 text-[11px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0"></span>
+                  Cotação:
                 </span>
-                <button
-                  onClick={onManageLists}
-                  className="px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 text-xs font-bold transition-colors cursor-pointer"
-                >
-                  Gerenciar Listas
-                </button>
-              </div>
 
-              <div className="relative">
-                <select
-                  value={activeListId}
-                  onChange={(e) => onSelectList(e.target.value)}
-                  className="w-full p-3 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-slate-100 appearance-none pr-8 cursor-pointer focus:outline-hidden transition-colors"
-                >
-                  {lists.length === 0 ? (
-                    <option value="" className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">
-                      Nenhuma lista cadastrada
-                    </option>
-                  ) : (
-                    lists.map((l) => (
-                      <option
-                        key={l.id}
-                        value={l.id}
-                        className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                      >
-                        {l.fabrica} ({l.nome}){l.isPrincipal ? ' ★' : ''}
+                <div className="relative flex-1 min-w-0">
+                  <select
+                    value={activeListId}
+                    onChange={(e) => onSelectList(e.target.value)}
+                    className="w-full py-2.5 px-3 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-slate-100 appearance-none pr-8 cursor-pointer focus:outline-hidden transition-colors"
+                  >
+                    {lists.length === 0 ? (
+                      <option value="" className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">
+                        Nenhuma lista cadastrada
                       </option>
-                    ))
-                  )}
-                </select>
-                <ChevronDown className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    ) : (
+                      lists.map((l) => (
+                        <option
+                          key={l.id}
+                          value={l.id}
+                          className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                        >
+                          {l.fabrica} ({l.nome}){l.isPrincipal ? ' ★' : ''}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
               </div>
 
               {/* Sublista Dropdown */}
               {(onSelectSublist || onOpenSublists) && (
-                <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                      Sublista:
-                    </span>
-                    {onOpenSublists && (
-                      <button
-                        type="button"
-                        onClick={onOpenSublists}
-                        className="px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition-colors cursor-pointer"
-                      >
-                        Gerenciar Sublistas
-                      </button>
-                    )}
-                  </div>
+                <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2.5 sm:gap-3">
+                  <span className="w-[82px] shrink-0 text-[11px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    Lista:
+                  </span>
 
-                  <div className="relative" ref={sublistDropdownRef}>
+                  <div className="relative flex-1 min-w-0" ref={sublistDropdownRef}>
                     <button
                       type="button"
                       onClick={() => setIsSublistDropdownOpen((prev) => !prev)}
-                      className={`w-full p-3 rounded-2xl border text-sm font-bold flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                      className={`w-full py-2.5 px-3 rounded-2xl border text-sm font-bold flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
                         activeSublist
                           ? 'bg-indigo-50/90 dark:bg-indigo-950/60 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/60 border-indigo-300 dark:border-indigo-700 text-indigo-900 dark:text-indigo-100'
                           : 'bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100'
@@ -1517,16 +1500,16 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
               )}
             </div>
 
-            {/* Card 2: VOCÊ ESTÁ COTANDO COMO: matching Screenshot 3 */}
+            {/* Card 2: Fornecedor Selecionado + Acesso Exclusivo e Sigiloso (unificado) */}
             <div className="p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-2xs transition-colors">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  <span className="text-[11px] font-black uppercase tracking-wider text-blue-700 dark:text-blue-400">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Building2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span className="text-[11px] font-black uppercase tracking-wider text-blue-700 dark:text-blue-400 leading-tight">
                     Você está cotando como:
                   </span>
                 </div>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60">
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60 whitespace-nowrap shrink-0">
                   {quotedCount} de {listProducts.length} cotados
                 </span>
               </div>
@@ -1554,16 +1537,6 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {activeSupplier && onEditSupplier && (
-                        <button
-                          onClick={() => onEditSupplier(activeSupplier)}
-                          className="px-3 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold text-xs flex items-center gap-1 transition-all border border-indigo-200 dark:border-indigo-800/60 cursor-pointer shadow-2xs"
-                          title="Editar Fornecedor Selecionado"
-                        >
-                          <Edit3 className="w-4 h-4" />
-                          <span>Editar</span>
-                        </button>
-                      )}
                       <button
                         onClick={onOpenNewSupplier}
                         className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-600 dark:hover:bg-blue-600 hover:text-white text-slate-700 dark:text-slate-200 flex items-center justify-center transition-all cursor-pointer shrink-0"
@@ -1602,84 +1575,27 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                   </button>
                 </div>
               )}
-            </div>
 
-            {/* Card 3: Link Exclusivo e Sigiloso do Fornecedor matching Screenshot 3 */}
-            {activeSupplier && (
-              <div className="p-4 bg-gradient-to-br from-blue-50/80 to-slate-50 dark:from-slate-900 dark:to-slate-900 rounded-3xl border border-blue-200/80 dark:border-slate-800 shadow-2xs space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0 mt-0.5">
-                      <Lock className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-xs font-black text-slate-900 dark:text-slate-100 leading-snug">
-                        Quer que {activeSupplier.nome} preencha seus próprios preços?
-                      </h3>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-                        Ele terá acesso <strong className="text-slate-800 dark:text-slate-200">exclusivo e sigiloso</strong>: não verá outros concorrentes nem poderá trocar para outra empresa.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="w-8 h-8 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                    <Mail className="w-4 h-4" />
-                  </div>
-                </div>
-
-                <div className="bg-white dark:bg-slate-950 p-3 rounded-2xl border border-blue-100 dark:border-slate-800 text-xs font-mono space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="truncate text-slate-700 dark:text-slate-300">
-                      <strong className="text-slate-900 dark:text-slate-100">E-MAIL DE ACESSO:</strong> {activeSupplier.email}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await copyTextToClipboard(activeSupplier.email);
-                        setCopiedEmail(true);
-                        setTimeout(() => setCopiedEmail(false), 2000);
-                      }}
-                      className="text-[10px] text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-bold ml-2 underline cursor-pointer shrink-0"
-                    >
-                      {copiedEmail ? 'Copiado!' : 'Copiar'}
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 dark:border-slate-800">
-                    <span className="truncate text-slate-700 dark:text-slate-300">
-                      <strong className="text-slate-900 dark:text-slate-100">SENHA DE ACESSO:</strong> {activeSupplier.senha || 'forn#2026'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await copyTextToClipboard(activeSupplier.senha || 'forn#2026');
-                        setCopiedSenha(true);
-                        setTimeout(() => setCopiedSenha(false), 2000);
-                      }}
-                      className="text-[10px] text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-bold ml-2 underline cursor-pointer shrink-0"
-                    >
-                      {copiedSenha ? 'Copiado!' : 'Copiar'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* 4 Action Buttons: Copiar Link, Abrir Link, WhatsApp, Ver Portal */}
-                {(() => {
-                  const whatsappUrl = activeSupplier && activeList
-                    ? buildWhatsAppQuoteUrl(
-                        activeSupplier.telefone,
-                        buildWhatsAppQuoteMessage(
-                          activeSupplier.nome,
-                          activeList.fabrica,
-                          listProducts.length,
-                          supplierQuoteLink,
-                          activeSupplier.email,
-                          activeSupplier.senha || 'forn#2026'
+              {/* Ações e Acesso Exclusivo do Fornecedor (integrado no mesmo card) */}
+              {activeSupplier && (
+                <div className="mt-3 space-y-3">
+                  {/* 4 Action Buttons: Copiar Link, Abrir Link, WhatsApp, Ver Portal */}
+                  {(() => {
+                    const whatsappUrl = activeSupplier && activeList
+                      ? buildWhatsAppQuoteUrl(
+                          activeSupplier.telefone,
+                          buildWhatsAppQuoteMessage(
+                            activeSupplier.nome,
+                            activeList.fabrica,
+                            listProducts.length,
+                            supplierQuoteLink,
+                            activeSupplier.email,
+                            activeSupplier.senha || 'forn#2026'
+                          )
                         )
-                      )
-                    : '#';
+                      : '#';
 
-                  return (
-                    <div className="space-y-2 pt-1">
+                    return (
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         {/* Copiar Link */}
                         <button
@@ -1745,19 +1661,71 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                           <span>Ver Portal</span>
                         </button>
                       </div>
-                    </div>
-                  );
-                })()}
+                    );
+                  })()}
 
-                {/* Feedback Toast Notification */}
-                {copyToast && (
-                  <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 text-xs flex items-center gap-2 animate-in fade-in duration-200">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span className="font-medium">{copyToast}</span>
+                  {/* Feedback Toast Notification */}
+                  {copyToast && (
+                    <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 text-xs flex items-center gap-2 animate-in fade-in duration-200">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span className="font-medium">{copyToast}</span>
+                    </div>
+                  )}
+
+                  <div className="pt-3.5 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-xl bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
+                          <Lock className="w-4 h-4" />
+                        </div>
+                        <h3 className="text-xs font-black text-slate-900 dark:text-slate-100 leading-snug">
+                          Acesso Exclusivo e Sigiloso deste FORNECEDOR.
+                        </h3>
+                      </div>
+
+                      <div className="w-8 h-8 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <Mail className="w-4 h-4" />
+                      </div>
+                    </div>
+
+                    <div className="bg-blue-50/50 dark:bg-slate-950 p-3 rounded-2xl border border-blue-100 dark:border-slate-800 text-xs font-mono space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="truncate text-slate-700 dark:text-slate-300">
+                          <strong className="text-slate-900 dark:text-slate-100">E-MAIL DE ACESSO:</strong> {activeSupplier.email}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await copyTextToClipboard(activeSupplier.email);
+                            setCopiedEmail(true);
+                            setTimeout(() => setCopiedEmail(false), 2000);
+                          }}
+                          className="text-[10px] text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-bold ml-2 underline cursor-pointer shrink-0"
+                        >
+                          {copiedEmail ? 'Copiado!' : 'Copiar'}
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                        <span className="truncate text-slate-700 dark:text-slate-300">
+                          <strong className="text-slate-900 dark:text-slate-100">SENHA DE ACESSO:</strong> {activeSupplier.senha || 'forn#2026'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await copyTextToClipboard(activeSupplier.senha || 'forn#2026');
+                            setCopiedSenha(true);
+                            setTimeout(() => setCopiedSenha(false), 2000);
+                          }}
+                          className="text-[10px] text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-bold ml-2 underline cursor-pointer shrink-0"
+                        >
+                          {copiedSenha ? 'Copiado!' : 'Copiar'}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+            </div>
 
             {/* Table / Cards of Products to Price */}
             <div className="space-y-3">

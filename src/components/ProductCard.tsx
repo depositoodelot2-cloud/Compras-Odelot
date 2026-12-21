@@ -265,52 +265,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         )}
       </div>
 
-      {/* 2. Photo square with 3x zoom on click */}
-      <div
-        onClick={() => {
-          if (product.fotoUrl) {
-            setIsPhotoZoomed(true);
-          }
-        }}
-        className={`w-10 h-10 sm:w-11 sm:h-11 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center justify-center shrink-0 overflow-hidden relative group transition-colors ${
-          product.fotoUrl
-            ? 'cursor-zoom-in hover:border-blue-400 bg-slate-50 dark:bg-slate-800'
-            : 'cursor-default bg-slate-50/50 dark:bg-slate-800/50'
-        }`}
-        title={
-          product.fotoUrl
-            ? 'Clique na foto para visualizar em tamanho ampliado (1x)'
-            : 'Sem foto cadastrada (para editar ou adicionar foto, use os 3 pontinhos)'
-        }
-      >
-        {product.fotoUrl ? (
-          <>
-            <img
-              src={product.fotoUrl}
-              alt={product.nome}
-              loading="lazy"
-              decoding="async"
-              className="w-full h-full object-cover rounded-lg group-hover:scale-105 transition-transform"
-            />
-            <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-lg">
-              <ZoomIn className="w-3.5 h-3.5 text-white drop-shadow-sm" />
-            </div>
-          </>
-        ) : (
-          <>
-            <Camera className="w-4 h-4 text-slate-400 dark:text-slate-500 stroke-[1.8]" />
-            <span className="text-[9px] font-semibold text-slate-400 dark:text-slate-500 leading-none mt-0.5">
-              Foto
-            </span>
-          </>
-        )}
-      </div>
-
-      {/* 3. Center Content */}
-      <div className="min-w-0 flex-1">
-        {/* Product Title */}
+      {/* 2. Center Content: Product title above Photo + metadata row */}
+      <div className="min-w-0 flex-1 space-y-1.5">
+        {/* Product Title starting directly above the product image */}
         <h3
-          className={`font-bold text-xs sm:text-sm leading-tight tracking-tight truncate ${
+          className={`font-extrabold text-[13px] sm:text-sm leading-snug tracking-tight break-words ${
             isPurchased ? 'line-through text-slate-400 dark:text-slate-500' : 'text-slate-900 dark:text-slate-100'
           }`}
           title={product.nome}
@@ -318,43 +277,87 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           {product.nome}
         </h3>
 
-        {/* Priority Badge + User Initial Circle + Blue Quantity + Unit */}
-        <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-          {/* Priority Badge */}
-          <span
-            className={`px-1.5 py-0.5 rounded-md font-bold text-[10px] uppercase tracking-wide leading-none ${pStyle.className}`}
-          >
-            {pStyle.label}
-          </span>
-
-          {/* User Initial Circle with User Color */}
-          <span
-            style={{
-              borderColor: creatorColor,
-              color: creatorColor,
-              backgroundColor: `${creatorColor}15`,
+        {/* Photo + Priority Badge + User Initial Circle + Blue Quantity + Barcode */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          {/* Photo square with 3x zoom on click */}
+          <div
+            onClick={() => {
+              if (product.fotoUrl) {
+                setIsPhotoZoomed(true);
+              }
             }}
-            className="w-4.5 h-4.5 rounded-full border-[1.5px] font-black text-[9.5px] flex items-center justify-center shrink-0 leading-none shadow-2xs select-none transition-transform hover:scale-110"
-            title={`Adicionado por: ${creatorName}`}
+            className={`w-10 h-10 sm:w-11 sm:h-11 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center justify-center shrink-0 overflow-hidden relative group transition-colors ${
+              product.fotoUrl
+                ? 'cursor-zoom-in hover:border-blue-400 bg-slate-50 dark:bg-slate-800'
+                : 'cursor-default bg-slate-50/50 dark:bg-slate-800/50'
+            }`}
+            title={
+              product.fotoUrl
+                ? 'Clique na foto para visualizar em tamanho ampliado (1x)'
+                : 'Sem foto cadastrada (para editar ou adicionar foto, use os 3 pontinhos)'
+            }
           >
-            {creatorInitial}
-          </span>
+            {product.fotoUrl ? (
+              <>
+                <img
+                  src={product.fotoUrl}
+                  alt={product.nome}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover rounded-lg group-hover:scale-105 transition-transform"
+                />
+                <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-lg">
+                  <ZoomIn className="w-3.5 h-3.5 text-white drop-shadow-sm" />
+                </div>
+              </>
+            ) : (
+              <>
+                <Camera className="w-4 h-4 text-slate-400 dark:text-slate-500 stroke-[1.8]" />
+                <span className="text-[9px] font-semibold text-slate-400 dark:text-slate-500 leading-none mt-0.5">
+                  Foto
+                </span>
+              </>
+            )}
+          </div>
 
-          {/* Quantity in Bold Blue */}
-          <span className="text-blue-600 dark:text-blue-400 font-extrabold text-xs sm:text-sm leading-none">
-            {product.quantidade}
-          </span>
-
-          {/* Barcode numbers after quantity when present */}
-          {product.codigoBarras && product.codigoBarras.trim() && (
+          {/* Priority Badge + User Initial Circle + Blue Quantity + Barcode */}
+          <div className="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap">
+            {/* Priority Badge */}
             <span
-              className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 px-1.5 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700 leading-none transition-colors"
-              title={`Código de Barras: ${product.codigoBarras}`}
+              className={`px-1.5 py-0.5 rounded-md font-bold text-[10px] uppercase tracking-wide leading-none ${pStyle.className}`}
             >
-              <ScanBarcode className="w-3 h-3 text-slate-400 dark:text-slate-500 shrink-0" />
-              <span>{product.codigoBarras}</span>
+              {pStyle.label}
             </span>
-          )}
+
+            {/* User Initial Circle with User Color */}
+            <span
+              style={{
+                borderColor: creatorColor,
+                color: creatorColor,
+                backgroundColor: `${creatorColor}15`,
+              }}
+              className="w-4.5 h-4.5 rounded-full border-[1.5px] font-black text-[9.5px] flex items-center justify-center shrink-0 leading-none shadow-2xs select-none transition-transform hover:scale-110"
+              title={`Adicionado por: ${creatorName}`}
+            >
+              {creatorInitial}
+            </span>
+
+            {/* Quantity in Bold Blue */}
+            <span className="text-blue-600 dark:text-blue-400 font-extrabold text-xs sm:text-sm leading-none">
+              {product.quantidade}
+            </span>
+
+            {/* Barcode numbers after quantity when present */}
+            {product.codigoBarras && product.codigoBarras.trim() && (
+              <span
+                className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 px-1.5 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700 leading-none transition-colors"
+                title={`Código de Barras: ${product.codigoBarras}`}
+              >
+                <ScanBarcode className="w-3 h-3 text-slate-400 dark:text-slate-500 shrink-0" />
+                <span>{product.codigoBarras}</span>
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
