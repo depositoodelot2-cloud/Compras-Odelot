@@ -657,6 +657,108 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             )}
           </div>
 
+          {/* Quantidade & Código de Barras (EAN) */}
+          <div className="grid grid-cols-[minmax(132px,0.82fr)_1.18fr] gap-3">
+            {/* Quantidade */}
+            <div className="min-w-0">
+              <div className="flex items-center justify-between gap-1 mb-1.5">
+                <label className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                  Quantidade
+                </label>
+                <div className="relative inline-flex items-center shrink-0">
+                  <select
+                    value={unidade}
+                    onChange={(e) => setUnidade(e.target.value)}
+                    className="appearance-none bg-transparent pr-3 text-[10px] font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer focus:outline-hidden max-w-[68px] truncate"
+                    aria-label="Unidade"
+                  >
+                    {COMMON_UNITS.map((u) => (
+                      <option key={u} value={u} className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3 h-3 text-slate-400 dark:text-slate-500 absolute right-0 pointer-events-none" />
+                </div>
+              </div>
+              <div className="h-[42px] bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center overflow-hidden">
+                <button
+                  type="button"
+                  onClick={handleQuantityDecrement}
+                  className="w-8 h-full hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  aria-label="Diminuir quantidade"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={quantidade === 0 ? '0' : (quantidade || '')}
+                  onFocus={(e) => {
+                    const target = e.currentTarget;
+                    setTimeout(() => {
+                      try {
+                        target.select();
+                      } catch {}
+                    }, 50);
+                  }}
+                  onClick={(e) => {
+                    const target = e.currentTarget;
+                    setTimeout(() => {
+                      try {
+                        target.select();
+                      } catch {}
+                    }, 50);
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '') {
+                      setQuantidade(0);
+                    } else {
+                      const num = parseFloat(val);
+                      setQuantidade(isNaN(num) ? 0 : Math.max(0, num));
+                    }
+                  }}
+                  className="flex-1 min-w-0 h-full text-center text-sm font-black tabular-nums text-slate-900 dark:text-slate-100 bg-transparent outline-hidden"
+                />
+                <button
+                  type="button"
+                  onClick={handleQuantityIncrement}
+                  className="w-8 h-full hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  aria-label="Aumentar quantidade"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Código de Barras (EAN) */}
+            <div className="min-w-0">
+              <label className="block text-xs font-bold text-slate-900 dark:text-slate-100 mb-1.5 truncate">
+                Código de Barras (EAN)
+              </label>
+              <div className="relative flex items-center h-[42px]">
+                <input
+                  type="text"
+                  value={codigoBarras}
+                  onChange={(e) => setCodigoBarras(e.target.value)}
+                  placeholder="789..."
+                  className="w-full h-full pl-3 pr-9 bg-slate-50 focus:bg-white dark:bg-slate-800 dark:focus:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 text-xs font-mono tabular-nums text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 outline-hidden transition-all"
+                />
+                <button
+                  type="button"
+                  onClick={handleScanBarcode}
+                  className="absolute right-2.5 text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors cursor-pointer"
+                  title="Escanear Código de Barras"
+                  aria-label="Escanear Código de Barras"
+                >
+                  <ScanBarcode className="w-4.5 h-4.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* Prioridade */}
           <div>
             <label className="block text-xs font-bold text-slate-900 dark:text-slate-100 mb-1.5">
@@ -761,108 +863,6 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   </button>
                 );
               })}
-            </div>
-          </div>
-
-          {/* Código de Barras (EAN) & Quantidade */}
-          <div className="grid grid-cols-2 gap-3">
-            {/* Código de Barras (EAN) */}
-            <div className="min-w-0">
-              <label className="block text-xs font-bold text-slate-900 dark:text-slate-100 mb-1.5 truncate">
-                Código de Barras (EAN)
-              </label>
-              <div className="relative flex items-center h-[42px]">
-                <input
-                  type="text"
-                  value={codigoBarras}
-                  onChange={(e) => setCodigoBarras(e.target.value)}
-                  placeholder="789..."
-                  className="w-full h-full pl-3 pr-9 bg-slate-50 focus:bg-white dark:bg-slate-800 dark:focus:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 text-xs font-mono tabular-nums text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 outline-hidden transition-all"
-                />
-                <button
-                  type="button"
-                  onClick={handleScanBarcode}
-                  className="absolute right-2.5 text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors cursor-pointer"
-                  title="Escanear Código de Barras"
-                  aria-label="Escanear Código de Barras"
-                >
-                  <ScanBarcode className="w-4.5 h-4.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Quantidade */}
-            <div className="min-w-0">
-              <div className="flex items-center justify-between gap-1 mb-1.5">
-                <label className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                  Quantidade
-                </label>
-                <div className="relative inline-flex items-center">
-                  <select
-                    value={unidade}
-                    onChange={(e) => setUnidade(e.target.value)}
-                    className="appearance-none bg-transparent pr-3.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer focus:outline-hidden max-w-[76px] truncate"
-                    aria-label="Unidade"
-                  >
-                    {COMMON_UNITS.map((u) => (
-                      <option key={u} value={u} className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100">
-                        {u}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-3 h-3 text-slate-400 dark:text-slate-500 absolute right-0 pointer-events-none" />
-                </div>
-              </div>
-              <div className="h-[42px] bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center overflow-hidden">
-                <button
-                  type="button"
-                  onClick={handleQuantityDecrement}
-                  className="w-10 h-full hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                  aria-label="Diminuir quantidade"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={quantidade === 0 ? '0' : (quantidade || '')}
-                  onFocus={(e) => {
-                    const target = e.currentTarget;
-                    setTimeout(() => {
-                      try {
-                        target.select();
-                      } catch {}
-                    }, 50);
-                  }}
-                  onClick={(e) => {
-                    const target = e.currentTarget;
-                    setTimeout(() => {
-                      try {
-                        target.select();
-                      } catch {}
-                    }, 50);
-                  }}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val === '') {
-                      setQuantidade(0);
-                    } else {
-                      const num = parseFloat(val);
-                      setQuantidade(isNaN(num) ? 0 : Math.max(0, num));
-                    }
-                  }}
-                  className="flex-1 min-w-0 h-full text-center text-sm font-black tabular-nums text-slate-900 dark:text-slate-100 bg-transparent outline-hidden"
-                />
-                <button
-                  type="button"
-                  onClick={handleQuantityIncrement}
-                  className="w-10 h-full hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                  aria-label="Aumentar quantidade"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
             </div>
           </div>
 

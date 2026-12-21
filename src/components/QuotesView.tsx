@@ -1363,7 +1363,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                           value={l.id}
                           className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100"
                         >
-                          {l.fabrica} ({l.nome}){l.isPrincipal ? ' ★' : ''}
+                          {l.nome || l.fabrica}
                         </option>
                       ))
                     )}

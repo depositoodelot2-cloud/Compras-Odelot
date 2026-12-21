@@ -309,7 +309,7 @@ export const ManageListsModal: React.FC<ManageListsModalProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
-                  Nome da Lista <span className="text-rose-500">*</span>
+                  Nome da Cotação <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
