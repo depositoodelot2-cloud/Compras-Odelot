@@ -1401,11 +1401,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                             ? activeSublist.nome
                             : `Lista principal (${activeList?.fabrica || 'Atual'})`}
                         </span>
-                        {activeSublist ? (
-                          <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black shrink-0">
-                            {listProducts.length} {listProducts.length === 1 ? 'item' : 'itens'}
-                          </span>
-                        ) : sublists.length > 0 ? (
+                        {!activeSublist && sublists.length > 0 ? (
                           <span className="px-1.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/80 text-indigo-700 dark:text-indigo-300 text-[10px] font-black shrink-0">
                             {sublists.length} {sublists.length === 1 ? 'sublista' : 'sublistas'}
                           </span>
