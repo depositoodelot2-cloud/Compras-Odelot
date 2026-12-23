@@ -658,3 +658,41 @@ export function getPendingListProducts(
   );
   return unique;
 }
+
+/**
+ * Normaliza texto para busca: converte para minúsculas e remove acentos/diacríticos.
+ */
+export function normalizeSearchText(value?: string | null): string {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+/**
+ * Quebra o termo de busca em palavras-chave (tokens) normalizadas usando espaço como divisor.
+ */
+export function tokenizeSearchQuery(query?: string | null): string[] {
+  const normalized = normalizeSearchText(query);
+  if (!normalized) return [];
+  return normalized.split(/\s+/).filter(Boolean);
+}
+
+/**
+ * Busca por múltiplas palavras-chave (tokenized search) em qualquer ordem,
+ * ignorando maiúsculas, minúsculas e acentos.
+ */
+export function matchesTokenizedSearch(
+  query: string | undefined | null,
+  fields: Array<string | undefined | null>
+): boolean {
+  const tokens = tokenizeSearchQuery(query);
+  if (tokens.length === 0) return true;
+  const normalizedHaystack = fields
+    .map((f) => normalizeSearchText(f))
+    .filter(Boolean)
+    .join(' ');
+  return tokens.every((token) => normalizedHaystack.includes(token));
+}
+

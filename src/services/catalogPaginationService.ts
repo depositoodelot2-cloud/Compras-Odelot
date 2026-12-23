@@ -6,6 +6,7 @@ import {
   orderBy,
   limit,
   startAfter,
+  where,
   getCountFromServer,
   applyPendingMutationsToPage,
   isQuotaExhausted,
@@ -13,7 +14,8 @@ import {
   type QueryDocumentSnapshot,
   type DocumentData,
 } from '../firebase';
-import { CatalogProduct } from '../types';
+import { CatalogProduct, ProductItem } from '../types';
+import { matchesTokenizedSearch } from '../utils';
 
 export const CATALOG_PAGE_SIZE = 50;
 const CATALOG_REMAINING_BATCH_SIZE = 200;
@@ -45,14 +47,14 @@ export function filterCatalogItems(
   items: CatalogProduct[],
   searchTerm: string
 ): CatalogProduct[] {
-  const q = searchTerm.toLowerCase().trim();
-  if (!q) return items;
-  return items.filter(
-    (c) =>
-      (c.nome || '').toLowerCase().includes(q) ||
-      (c.marcaPadrao || '').toLowerCase().includes(q) ||
-      (c.fabricaSugerida || '').toLowerCase().includes(q) ||
-      (c.codigoBarras ? c.codigoBarras.toLowerCase().includes(q) : false)
+  if (!searchTerm || !searchTerm.trim()) return items;
+  return items.filter((c) =>
+    matchesTokenizedSearch(searchTerm, [
+      c.nome,
+      c.marcaPadrao,
+      c.fabricaSugerida,
+      c.codigoBarras,
+    ])
   );
 }
 
@@ -251,3 +253,104 @@ export async function fetchRemainingCatalogPages(options: {
     hasMore: false,
   };
 }
+
+export interface DuplicateBarcodeMatch {
+  id: string;
+  nome: string;
+  codigoBarras: string;
+  fotoUrl?: string;
+  sublabel?: string;
+  source: 'catalogo' | 'lista';
+}
+
+/**
+ * Checks the currently loaded list/sublist products for an exact matching barcode.
+ */
+export function findListDuplicatesByBarcode(
+  barcode: string,
+  listProducts: ProductItem[],
+  excludeId?: string
+): DuplicateBarcodeMatch[] {
+  const clean = String(barcode || '').trim();
+  if (!clean || !Array.isArray(listProducts)) return [];
+  const map = new Map<string, DuplicateBarcodeMatch>();
+  for (const item of listProducts) {
+    if (!item?.id || (excludeId && item.id === excludeId)) continue;
+    const itemCode = String(item.codigoBarras || '').trim();
+    if (!itemCode || itemCode !== clean) continue;
+    if (!map.has(item.id)) {
+      const subParts = [item.marca, item.unidade].filter(Boolean);
+      map.set(item.id, {
+        id: item.id,
+        nome: item.nome,
+        codigoBarras: itemCode,
+        fotoUrl: item.fotoUrl,
+        sublabel: subParts.join(' • ') || undefined,
+        source: 'lista',
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
+/**
+ * Checks both the in-memory catalog and Firestore (`where('codigoBarras', '==', clean)`, `limit(5)`)
+ * so duplicates are caught even when the catalog is paginated.
+ */
+export async function findCatalogDuplicatesByBarcode(
+  barcode: string,
+  localCatalog: CatalogProduct[],
+  excludeId?: string
+): Promise<DuplicateBarcodeMatch[]> {
+  const clean = String(barcode || '').trim();
+  if (!clean) return [];
+
+  const map = new Map<string, DuplicateBarcodeMatch>();
+
+  for (const item of localCatalog || []) {
+    if (!item?.id || (excludeId && item.id === excludeId)) continue;
+    const itemCode = String(item.codigoBarras || '').trim();
+    if (!itemCode || itemCode !== clean) continue;
+    const subParts = [item.marcaPadrao, item.unidadePadrao].filter(Boolean);
+    map.set(item.id, {
+      id: item.id,
+      nome: item.nome,
+      codigoBarras: itemCode,
+      fotoUrl: item.fotoUrl,
+      sublabel: subParts.join(' • ') || undefined,
+      source: 'catalogo',
+    });
+  }
+
+  if (!isQuotaExhausted()) {
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'catalog'), where('codigoBarras', '==', clean), limit(5))
+      );
+      for (const docSnap of snap.docs) {
+        if (excludeId && docSnap.id === excludeId) continue;
+        const data = docSnap.data() as CatalogProduct;
+        const existing = map.get(docSnap.id);
+        const subParts = [data.marcaPadrao, data.unidadePadrao].filter(Boolean);
+        map.set(docSnap.id, {
+          id: docSnap.id,
+          nome: data.nome || existing?.nome || 'Produto',
+          codigoBarras: String(data.codigoBarras || clean).trim(),
+          fotoUrl: data.fotoUrl || existing?.fotoUrl,
+          sublabel: subParts.join(' • ') || existing?.sublabel,
+          source: 'catalogo',
+        });
+      }
+    } catch (err: any) {
+      if (
+        err?.code === 'resource-exhausted' ||
+        (err?.message && err.message.toLowerCase().includes('quota'))
+      ) {
+        markFirestoreQuotaExhausted();
+      }
+    }
+  }
+
+  return Array.from(map.values());
+}
+

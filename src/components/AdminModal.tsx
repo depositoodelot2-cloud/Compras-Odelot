@@ -45,11 +45,14 @@ import {
   CATALOG_PAGE_SIZE,
   filterCatalogItems,
   sortCatalogItems,
+  findCatalogDuplicatesByBarcode,
+  type DuplicateBarcodeMatch,
 } from '../services/catalogPaginationService';
-import { USER_AVATAR_COLORS, getUserColorHex, capitalizeWords } from '../utils';
+import { USER_AVATAR_COLORS, getUserColorHex, capitalizeWords, normalizeSearchText, matchesTokenizedSearch } from '../utils';
 import { CameraModal } from './CameraModal';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { ImageZoomModal } from './ImageZoomModal';
+import { DuplicateBarcodeModal } from './DuplicateBarcodeModal';
 import { compressImageToBlob } from '../utils/imageUtils';
 import {
   syncAllLocalToFirestore,
@@ -210,6 +213,28 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [catalogMenuUpwards, setCatalogMenuUpwards] = useState(false);
   const [addedCatalogIds, setAddedCatalogIds] = useState<Record<string, boolean>>({});
   const [zoomedCatalogProduct, setZoomedCatalogProduct] = useState<CatalogProduct | null>(null);
+  const [isCheckingCatalogBarcode, setIsCheckingCatalogBarcode] = useState(false);
+  const [duplicateBarcodeMatches, setDuplicateBarcodeMatches] = useState<DuplicateBarcodeMatch[]>([]);
+  const [duplicateBarcodeValue, setDuplicateBarcodeValue] = useState('');
+  const [duplicateDialogReason, setDuplicateDialogReason] = useState<'barcode' | 'name'>('barcode');
+  const [showCatalogNameSuggestions, setShowCatalogNameSuggestions] = useState(false);
+
+  const normalizedCatalogNameQuery = normalizeSearchText(catalogNome);
+  const catalogNameSuggestions = useMemo(() => {
+    if (!showCatalogForm || !normalizedCatalogNameQuery) return [];
+    return (catalog || []).filter((c) => {
+      if (editingCatalogItem && c.id === editingCatalogItem.id) return false;
+      return matchesTokenizedSearch(catalogNome, [c.nome, c.codigoBarras]);
+    });
+  }, [showCatalogForm, normalizedCatalogNameQuery, catalogNome, catalog, editingCatalogItem]);
+
+  useEffect(() => {
+    if (!showCatalogForm || !normalizedCatalogNameQuery || !onEnsureAllCatalogLoaded) return;
+    const timer = setTimeout(() => {
+      void onEnsureAllCatalogLoaded();
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [showCatalogForm, normalizedCatalogNameQuery, onEnsureAllCatalogLoaded]);
 
   const revokeCatalogPreviewUrl = () => {
     if (catalogPreviewObjectUrlRef.current && catalogPreviewObjectUrlRef.current.startsWith('blob:')) {
@@ -980,6 +1005,7 @@ service firebase.storage {
     setCatalogPhotoError(null);
     setIsProcessingCatalogPhoto(false);
     setIsUploadingCatalogPhoto(false);
+    setShowCatalogNameSuggestions(false);
     setShowCatalogForm(true);
   };
 
@@ -997,12 +1023,53 @@ service firebase.storage {
     setCatalogPhotoError(null);
     setIsProcessingCatalogPhoto(false);
     setIsUploadingCatalogPhoto(false);
+    setShowCatalogNameSuggestions(false);
     setShowCatalogForm(true);
   };
 
-  const handleSaveCatalogSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!catalogNome.trim() || isUploadingCatalogPhoto || isProcessingCatalogPhoto) return;
+  const performSaveCatalog = async (skipBarcodeCheck = false) => {
+    if (!catalogNome.trim() || isUploadingCatalogPhoto || isProcessingCatalogPhoto || isCheckingCatalogBarcode) return;
+
+    const cleanBarcode = catalogCodigoBarras.trim();
+    if (!editingCatalogItem && !skipBarcodeCheck) {
+      setIsCheckingCatalogBarcode(true);
+      try {
+        if (cleanBarcode) {
+          const barcodeMatches = await findCatalogDuplicatesByBarcode(cleanBarcode, catalog);
+          if (barcodeMatches.length > 0) {
+            setDuplicateDialogReason('barcode');
+            setDuplicateBarcodeValue(cleanBarcode);
+            setDuplicateBarcodeMatches(barcodeMatches);
+            return;
+          }
+        }
+        const normalizedTargetName = normalizeSearchText(catalogNome);
+        if (normalizedTargetName) {
+          const allCatalog = onEnsureAllCatalogLoaded
+            ? await onEnsureAllCatalogLoaded()
+            : catalog;
+          const nameMatches = (allCatalog || [])
+            .filter((c) => normalizeSearchText(c.nome) === normalizedTargetName)
+            .slice(0, 5)
+            .map<DuplicateBarcodeMatch>((c) => ({
+              id: c.id,
+              nome: c.nome,
+              codigoBarras: String(c.codigoBarras || '').trim(),
+              fotoUrl: c.fotoUrl,
+              sublabel: [c.marcaPadrao, c.unidadePadrao].filter(Boolean).join(' • ') || undefined,
+              source: 'catalogo',
+            }));
+          if (nameMatches.length > 0) {
+            setDuplicateDialogReason('name');
+            setDuplicateBarcodeValue('');
+            setDuplicateBarcodeMatches(nameMatches);
+            return;
+          }
+        }
+      } finally {
+        setIsCheckingCatalogBarcode(false);
+      }
+    }
 
     const savedName = capitalizeWords(catalogNome.trim());
     const wasEdit = !!editingCatalogItem;
@@ -1053,6 +1120,11 @@ service firebase.storage {
     setTimeout(() => {
       setCatalogToastMessage(null);
     }, 3000);
+  };
+
+  const handleSaveCatalogSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performSaveCatalog(false);
   };
 
   const isAddingToListRef = useRef<Record<string, boolean>>({});
@@ -1170,7 +1242,7 @@ service firebase.storage {
                   Catálogo de Produtos
                 </h1>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  Base permanente para incluir produtos rapidamente nas listas
+                  Base de dados dos Produtos.
                 </p>
               </div>
             </div>
@@ -2983,7 +3055,7 @@ service firebase.storage {
             <form onSubmit={handleSaveCatalogSubmit} className="flex-1 flex flex-col overflow-hidden">
               <div className="px-5 py-5 space-y-4 overflow-y-auto flex-1">
                 {/* Nome do produto */}
-                <div>
+                <div className="relative">
                   <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1.5">
                     Nome do produto *
                   </label>
@@ -2993,9 +3065,72 @@ service firebase.storage {
                     autoFocus
                     placeholder="Ex: Cola PVC 75g Krona"
                     value={catalogNome}
-                    onChange={(e) => setCatalogNome(capitalizeWords(e.target.value))}
+                    onChange={(e) => {
+                      setCatalogNome(capitalizeWords(e.target.value));
+                      setShowCatalogNameSuggestions(true);
+                    }}
+                    onFocus={() => setShowCatalogNameSuggestions(true)}
+                    onBlur={() => {
+                      setTimeout(() => setShowCatalogNameSuggestions(false), 160);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setShowCatalogNameSuggestions(false);
+                      }
+                    }}
                     className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
                   />
+
+                  {/* Autocomplete de produtos já cadastrados na base (evita duplicidade) */}
+                  {showCatalogNameSuggestions && catalogNameSuggestions.length > 0 && (
+                    <div className="absolute left-0 right-0 top-full mt-1 bg-white dark:bg-slate-900 rounded-xl border border-blue-200 dark:border-slate-700 shadow-xl z-30 max-h-[250px] overflow-y-auto p-1.5 space-y-1">
+                      <p className="text-[10px] font-bold text-amber-700 dark:text-amber-400 px-2 py-0.5">
+                        Já cadastrados na Base ({catalogNameSuggestions.length}) — toque para abrir:
+                      </p>
+                      {catalogNameSuggestions.slice(0, 30).map((sug) => (
+                        <button
+                          key={sug.id}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => handleOpenEditCatalog(sug)}
+                          className="w-full text-left p-2 hover:bg-blue-50/80 dark:hover:bg-blue-950/50 rounded-xl border border-slate-100 dark:border-slate-800 hover:border-blue-200 dark:hover:border-blue-700 text-xs flex items-center gap-2.5 transition-all cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center bg-slate-50 dark:bg-slate-800 shrink-0 text-slate-400 dark:text-slate-500 overflow-hidden">
+                            {sug.fotoUrl ? (
+                              <img
+                                src={sug.fotoUrl}
+                                alt={sug.nome}
+                                loading="lazy"
+                                decoding="async"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Archive className="w-3.5 h-3.5" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <span className="font-bold text-slate-900 dark:text-slate-100 block truncate">
+                              {sug.nome}
+                            </span>
+                            <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                              {sug.codigoBarras && (
+                                <span className="font-mono font-medium">{sug.codigoBarras}</span>
+                              )}
+                              {sug.codigoBarras && sug.marcaPadrao && <span aria-hidden="true">·</span>}
+                              {sug.marcaPadrao && (
+                                <span className="font-semibold text-blue-600 dark:text-blue-400 truncate">
+                                  {sug.marcaPadrao}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 shrink-0">
+                            Editar
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Código de barras (EAN) */}
@@ -3131,10 +3266,15 @@ service firebase.storage {
                 </button>
                 <button
                   type="submit"
-                  disabled={isUploadingCatalogPhoto || isProcessingCatalogPhoto}
+                  disabled={isUploadingCatalogPhoto || isProcessingCatalogPhoto || isCheckingCatalogBarcode}
                   className="flex-1 py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
-                  {isUploadingCatalogPhoto ? (
+                  {isCheckingCatalogBarcode ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Verificando...</span>
+                    </>
+                  ) : isUploadingCatalogPhoto ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
                       <span>Enviando...</span>
@@ -3205,6 +3345,30 @@ service firebase.storage {
           badge={zoomedCatalogProduct.prioridadePadrao?.toUpperCase()}
         />
       )}
+
+      {/* Aviso de Código de Barras ou Produto já cadastrado */}
+      <DuplicateBarcodeModal
+        isOpen={duplicateBarcodeMatches.length > 0}
+        barcode={duplicateBarcodeValue}
+        matches={duplicateBarcodeMatches}
+        title={duplicateDialogReason === 'name' ? 'Produto já cadastrado' : undefined}
+        message={
+          duplicateDialogReason === 'name'
+            ? duplicateBarcodeMatches.length > 1
+              ? 'Encontramos produtos já cadastrados com este nome na base:'
+              : 'Encontramos um produto já cadastrado com este nome na base:'
+            : undefined
+        }
+        onCancel={() => {
+          setDuplicateBarcodeMatches([]);
+          setDuplicateBarcodeValue('');
+        }}
+        onConfirmSave={() => {
+          setDuplicateBarcodeMatches([]);
+          setDuplicateBarcodeValue('');
+          void performSaveCatalog(true);
+        }}
+      />
     </div>
   );
 };

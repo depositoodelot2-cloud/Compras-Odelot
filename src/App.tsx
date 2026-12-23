@@ -83,7 +83,7 @@ import { SupplierPortalView } from './components/SupplierPortalView';
 import { PrintQuoteModal } from './components/PrintQuoteModal';
 import { BottomNav, AppTab } from './components/BottomNav';
 import { UserSwitchModal } from './components/UserSwitchModal';
-import { decodePortalPayload, capitalizeWords, resolveProductImage, mergeQuoteItems, getProductManualAllocations, getPendingListProducts } from './utils';
+import { decodePortalPayload, capitalizeWords, resolveProductImage, mergeQuoteItems, getProductManualAllocations, getPendingListProducts, matchesTokenizedSearch } from './utils';
 import { LoginView } from './components/LoginView';
 import { BarcodeScannerModal } from './components/BarcodeScannerModal';
 import { ClearCacheModal } from './components/ClearCacheModal';
@@ -1630,13 +1630,16 @@ export default function App() {
         if (selectedUserId !== 'todos' && p.criadoPor?.id !== selectedUserId) {
           return false;
         }
-        // Search term
+        // Search term (tokenized, accent-insensitive, any order)
         if (searchTerm.trim()) {
-          const term = searchTerm.toLowerCase();
-          const matchesName = p.nome.toLowerCase().includes(term);
-          const matchesBrand = p.marca?.toLowerCase().includes(term);
-          const matchesCreator = p.criadoPor?.nome?.toLowerCase().includes(term);
-          if (!matchesName && !matchesBrand && !matchesCreator) {
+          if (
+            !matchesTokenizedSearch(searchTerm, [
+              p.nome,
+              p.marca,
+              p.codigoBarras,
+              p.criadoPor?.nome,
+            ])
+          ) {
             return false;
           }
         }
@@ -3754,6 +3757,7 @@ export default function App() {
             users={users}
             currentUser={currentUser}
             catalog={catalog}
+            existingProducts={displayedListProducts}
             onEnsureAllCatalogLoaded={ensureAllCatalogLoaded}
             targetSublistName={activeSublist?.nome}
             onOpenNewUser={() => setIsUserSwitchOpen(true)}

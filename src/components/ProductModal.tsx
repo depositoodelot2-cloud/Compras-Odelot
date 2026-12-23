@@ -15,10 +15,16 @@ import {
   Pencil,
 } from 'lucide-react';
 import { ProductItem, Priority, UserProfile, PurchaseList, CatalogProduct } from '../types';
-import { getUserColorHex, capitalizeWords } from '../utils';
+import { getUserColorHex, capitalizeWords, normalizeSearchText, matchesTokenizedSearch } from '../utils';
 import { CameraModal } from './CameraModal';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { DuplicateBarcodeModal } from './DuplicateBarcodeModal';
 import { compressImageToBlob } from '../utils/imageUtils';
+import {
+  findCatalogDuplicatesByBarcode,
+  findListDuplicatesByBarcode,
+  type DuplicateBarcodeMatch,
+} from '../services/catalogPaginationService';
 import {
   uploadImageWithFallback,
   translateStorageError,
@@ -39,6 +45,7 @@ interface ProductModalProps {
   users: UserProfile[];
   currentUser: UserProfile;
   catalog?: CatalogProduct[];
+  existingProducts?: ProductItem[];
   onEnsureAllCatalogLoaded?: () => Promise<CatalogProduct[]>;
   onOpenNewUser?: () => void;
   onEditUser?: (user: UserProfile) => void;
@@ -67,6 +74,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   users,
   currentUser,
   catalog = [],
+  existingProducts = [],
   onEnsureAllCatalogLoaded,
   onOpenNewUser,
   onEditUser,
@@ -94,6 +102,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
   const [saveToCatalogChecked, setSaveToCatalogChecked] = useState(true);
+  const [isCheckingBarcode, setIsCheckingBarcode] = useState(false);
+  const [duplicateBarcodeMatches, setDuplicateBarcodeMatches] = useState<DuplicateBarcodeMatch[]>([]);
+  const [pendingDuplicateSaveArgs, setPendingDuplicateSaveArgs] = useState<{
+    saveToCatalog: boolean;
+    onlyCatalog: boolean;
+    skipPhotoUpload: boolean;
+    barcode: string;
+  } | null>(null);
 
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -133,6 +149,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     setSaveError(null);
     setPendingActionWithoutPhoto(null);
     setShowCatalogSuggestions(false);
+    setIsCheckingBarcode(false);
+    setDuplicateBarcodeMatches([]);
+    setPendingDuplicateSaveArgs(null);
     hasManuallyToggledCatalogRef.current = false;
 
     if (productToEdit) {
@@ -184,18 +203,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     { value: 'fixo', label: 'Fixo', activeClass: 'bg-blue-600 border-blue-600 text-white shadow-xs' },
   ];
 
-  const normalizeCatalogText = (value: string) =>
-    String(value || '')
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim();
-
-  // Filter catalog suggestions when typing in Nome
-  const normalizedNameQuery = normalizeCatalogText(nome);
-  const suggestions = catalog.filter((c) =>
-    normalizedNameQuery && normalizeCatalogText(c.nome).includes(normalizedNameQuery)
-  );
+  // Filter catalog suggestions when typing in Nome (tokenized, accent-insensitive, any order)
+  const normalizedNameQuery = normalizeSearchText(nome);
+  const suggestions = normalizedNameQuery
+    ? catalog.filter((c) => matchesTokenizedSearch(nome, [c.nome]))
+    : [];
 
   // Trigger full catalog hydration on demand when typing in Nome so autocomplete searches the whole base
   useEffect(() => {
@@ -260,8 +272,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         setSaveToCatalogChecked(false);
       }
     } else if (!isEditingExisting && !hasManuallyToggledCatalogRef.current) {
-      const q = normalizeCatalogText(nome);
-      if (q && !catalog.some((c) => normalizeCatalogText(c.nome).includes(q))) {
+      const q = normalizeSearchText(nome);
+      if (q && !catalog.some((c) => matchesTokenizedSearch(nome, [c.nome]))) {
         setSaveToCatalogChecked(true);
       }
     }
@@ -300,9 +312,10 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const handleSaveAction = async (
     saveToCatalog: boolean,
     onlyCatalog = false,
-    skipPhotoUpload = false
+    skipPhotoUpload = false,
+    skipBarcodeCheck = false
   ) => {
-    if (isSaving || isUploadingPhoto || isProcessingPhoto) {
+    if (isSaving || isUploadingPhoto || isProcessingPhoto || isCheckingBarcode) {
       return;
     }
 
@@ -316,6 +329,39 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     if (!onlyCatalog && !targetListId) {
       setSaveError('Nenhuma lista de compras selecionada. Selecione ou crie uma lista antes de salvar.');
       return;
+    }
+
+    const cleanBarcode = codigoBarras.trim();
+    if (!isEditingExisting && !skipBarcodeCheck && cleanBarcode) {
+      setIsCheckingBarcode(true);
+      try {
+        const listMatches = onlyCatalog
+          ? []
+          : findListDuplicatesByBarcode(cleanBarcode, existingProducts);
+        const catalogMatches =
+          saveToCatalog || onlyCatalog
+            ? await findCatalogDuplicatesByBarcode(cleanBarcode, catalog)
+            : [];
+        const dedupedMap = new Map<string, DuplicateBarcodeMatch>();
+        for (const m of [...listMatches, ...catalogMatches]) {
+          if (!dedupedMap.has(`${m.source}-${m.id}`)) {
+            dedupedMap.set(`${m.source}-${m.id}`, m);
+          }
+        }
+        const combined = Array.from(dedupedMap.values());
+        if (combined.length > 0) {
+          setDuplicateBarcodeMatches(combined);
+          setPendingDuplicateSaveArgs({
+            saveToCatalog,
+            onlyCatalog,
+            skipPhotoUpload,
+            barcode: cleanBarcode,
+          });
+          return;
+        }
+      } finally {
+        setIsCheckingBarcode(false);
+      }
     }
 
     const user = users.find((u) => u.id === selectedUserId) || currentUser;
@@ -499,11 +545,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 setSaveError(null);
                 setShowCatalogSuggestions(true);
                 if (!isEditingExisting && !hasManuallyToggledCatalogRef.current) {
-                  const q = normalizeCatalogText(nextValue);
+                  const q = normalizeSearchText(nextValue);
                   if (!q) {
                     setSaveToCatalogChecked(!targetSublistName);
                   } else {
-                    const hasMatch = catalog.some((c) => normalizeCatalogText(c.nome).includes(q));
+                    const hasMatch = catalog.some((c) => matchesTokenizedSearch(nextValue, [c.nome]));
                     setSaveToCatalogChecked(!hasMatch);
                   }
                 }
@@ -902,11 +948,16 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
             <button
               type="button"
-              disabled={isSaving || isUploadingPhoto || isProcessingPhoto || !nome.trim()}
+              disabled={isSaving || isUploadingPhoto || isProcessingPhoto || isCheckingBarcode || !nome.trim()}
               onClick={() => handleSaveAction(saveToCatalogChecked)}
               className="min-h-[44px] px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-500/70 dark:disabled:bg-blue-700/50 text-white font-bold text-sm flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-98 cursor-pointer disabled:cursor-not-allowed"
             >
-              {isUploadingPhoto ? (
+              {isCheckingBarcode ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>Verificando...</span>
+                </>
+              ) : isUploadingPhoto ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   <span>Enviando...</span>
@@ -952,6 +1003,25 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         onScan={handleBarcodeScanned}
         title="Ler Código de Barras"
         subtitle="Aponte a câmera para o código de barras ou QR Code"
+      />
+
+      {/* Aviso de Código de Barras já cadastrado */}
+      <DuplicateBarcodeModal
+        isOpen={duplicateBarcodeMatches.length > 0 && !!pendingDuplicateSaveArgs}
+        barcode={pendingDuplicateSaveArgs?.barcode || ''}
+        matches={duplicateBarcodeMatches}
+        onCancel={() => {
+          setDuplicateBarcodeMatches([]);
+          setPendingDuplicateSaveArgs(null);
+        }}
+        onConfirmSave={() => {
+          const args = pendingDuplicateSaveArgs;
+          setDuplicateBarcodeMatches([]);
+          setPendingDuplicateSaveArgs(null);
+          if (args) {
+            void handleSaveAction(args.saveToCatalog, args.onlyCatalog, args.skipPhotoUpload, true);
+          }
+        }}
       />
     </div>
   );

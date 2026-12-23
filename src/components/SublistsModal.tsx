@@ -30,7 +30,7 @@ import {
   SublistRecord,
   UserProfile,
 } from '../types';
-import { PRIORITY_CONFIG, getUserColorHex } from '../utils';
+import { PRIORITY_CONFIG, getUserColorHex, matchesTokenizedSearch } from '../utils';
 import {
   SUBLIST_TTL_DAYS,
   clearSublistItems,
@@ -142,17 +142,16 @@ export const SublistsModal: React.FC<SublistsModalProps> = ({
   }, [openedItems]);
 
   const filteredOpenedItems = useMemo(() => {
-    const term = viewerSearch.trim().toLowerCase();
     return openedItems.filter((it) => {
       if (viewerPriority !== 'total' && it.prioridade !== viewerPriority) return false;
-      if (!term) return true;
-      return (
-        String(it.nome || '').toLowerCase().includes(term) ||
-        String(it.marca || '').toLowerCase().includes(term) ||
-        String(it.codigoBarras || '').toLowerCase().includes(term) ||
-        String(it.observacao || '').toLowerCase().includes(term) ||
-        String(it.criadoPor?.nome || '').toLowerCase().includes(term)
-      );
+      if (!viewerSearch.trim()) return true;
+      return matchesTokenizedSearch(viewerSearch, [
+        it.nome,
+        it.marca,
+        it.codigoBarras,
+        it.observacao,
+        it.criadoPor?.nome,
+      ]);
     });
   }, [openedItems, viewerPriority, viewerSearch]);
 

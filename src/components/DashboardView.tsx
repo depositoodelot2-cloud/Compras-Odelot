@@ -824,10 +824,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight leading-tight">
-              Dashboard Executivo
+              Dashboard
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Indicadores de economia, volume cotado e desempenho por fornecedor
+              Indicadores de economia, volume cotado e desempenho por fornecedor.
             </p>
           </div>
 
