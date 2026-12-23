@@ -37,8 +37,16 @@ import {
   UserProfile,
   CatalogProduct,
   SublistRecord,
+  SublistItemRecord,
 } from '../types';
-import { getDaysRemaining } from '../services/sublistsService';
+import type { QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
+import {
+  getDaysRemaining,
+  DISPUTA_PAGE_SIZE,
+  fetchSublistItemsPage,
+  fetchSublistItemsTotalCount,
+  mergeSublistItems,
+} from '../services/sublistsService';
 import {
   formatCurrency,
   formatBRLInput,
@@ -250,6 +258,245 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     return getPendingListProducts(products, activeList?.id);
   }, [activeSublistId, sublistProducts, products, activeList?.id]);
 
+  // Paginação inteligente da aba Disputa (lotes de 50 produtos com rolagem infinita)
+  const disputaContextKey = `${activeList?.id || ''}::${activeSublistId || 'principal'}`;
+  const [disputaPagedItems, setDisputaPagedItems] = useState<ProductItem[]>([]);
+  const [disputaTotalCount, setDisputaTotalCount] = useState<number | null>(null);
+  const [disputaHasMore, setDisputaHasMore] = useState(false);
+  const [disputaIsLoadingInitial, setDisputaIsLoadingInitial] = useState(false);
+  const [disputaIsLoadingMore, setDisputaIsLoadingMore] = useState(false);
+  const [disputaVisibleCount, setDisputaVisibleCount] = useState<number>(DISPUTA_PAGE_SIZE);
+
+  const disputaCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const disputaInFlightRef = useRef(false);
+  const disputaContextKeyRef = useRef(disputaContextKey);
+  const disputaLoadedContextRef = useRef('');
+  const disputaUsingFallbackRef = useRef(false);
+  const disputaLoadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const disputaLocalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const listProductsRef = useRef(listProducts);
+  listProductsRef.current = listProducts;
+
+  const mapSublistRecordToProduct = useCallback(
+    (it: SublistItemRecord, parentListId: string): ProductItem => ({
+      id: it.id,
+      listaId: parentListId || it.parentListId,
+      nome: it.nome,
+      marca: it.marca,
+      unidade: it.unidade,
+      quantidade: it.quantidade,
+      prioridade: it.prioridade,
+      criadoPor: it.criadoPor,
+      criadoEm: it.criadoEm,
+      status: it.status,
+      observacao: it.observacao,
+      codigoBarras: it.codigoBarras,
+      fotoUrl: it.fotoUrl,
+      fornecedorEscolhidoId: it.fornecedorEscolhidoId,
+      fornecedorEscolhidoNome: it.fornecedorEscolhidoNome,
+      isManualSelection: it.isManualSelection,
+      manualSelectionTimestamp: it.manualSelectionTimestamp,
+      manualSelectionPrice: it.manualSelectionPrice,
+      manualSelectionUser: it.manualSelectionUser,
+      quantidadePedido: it.quantidadePedido,
+      fornecedoresSelecionados: it.fornecedoresSelecionados,
+    }),
+    []
+  );
+
+  // Reset paginação somente quando muda a lista ou sublista ativa
+  useEffect(() => {
+    disputaContextKeyRef.current = disputaContextKey;
+    disputaInFlightRef.current = false;
+    disputaCursorRef.current = null;
+    disputaLoadedContextRef.current = '';
+    disputaUsingFallbackRef.current = false;
+    if (disputaLocalTimerRef.current) {
+      clearTimeout(disputaLocalTimerRef.current);
+      disputaLocalTimerRef.current = null;
+    }
+    setDisputaPagedItems([]);
+    setDisputaTotalCount(null);
+    setDisputaHasMore(false);
+    setDisputaIsLoadingInitial(false);
+    setDisputaIsLoadingMore(false);
+    setDisputaVisibleCount(DISPUTA_PAGE_SIZE);
+  }, [disputaContextKey]);
+
+  useEffect(() => {
+    return () => {
+      if (disputaLocalTimerRef.current) {
+        clearTimeout(disputaLocalTimerRef.current);
+        disputaLocalTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const loadDisputaPage = useCallback(
+    async (mode: 'initial' | 'more') => {
+      const parentListId = activeList?.id || '';
+      const reqKey = disputaContextKey;
+
+      if (!parentListId) return;
+
+      // Lista principal ou fallback local: paginação incremental em lotes de 50 com trava contra chamadas simultâneas
+      if (!activeSublistId || disputaUsingFallbackRef.current) {
+        if (mode === 'more' && !disputaLocalTimerRef.current) {
+          setDisputaIsLoadingMore(true);
+          disputaLocalTimerRef.current = setTimeout(() => {
+            if (disputaContextKeyRef.current === reqKey) {
+              setDisputaVisibleCount((prev) => prev + DISPUTA_PAGE_SIZE);
+            }
+            setDisputaIsLoadingMore(false);
+            disputaLocalTimerRef.current = null;
+          }, 120);
+        }
+        return;
+      }
+
+      // Proteção contra consultas simultâneas duplicadas no Firestore
+      if (disputaInFlightRef.current) return;
+      if (mode === 'more' && !disputaHasMore) return;
+
+      disputaInFlightRef.current = true;
+      if (mode === 'initial') {
+        setDisputaIsLoadingInitial(true);
+      } else {
+        setDisputaIsLoadingMore(true);
+      }
+
+      try {
+        const cursor = mode === 'more' ? disputaCursorRef.current : null;
+        const [page, total] = await Promise.all([
+          fetchSublistItemsPage({
+            parentListId,
+            sublistId: activeSublistId,
+            lastDoc: cursor,
+            pageSize: DISPUTA_PAGE_SIZE,
+          }),
+          mode === 'initial'
+            ? fetchSublistItemsTotalCount(parentListId, activeSublistId)
+            : Promise.resolve(null),
+        ]);
+
+        // Descarta resposta obsoleta se o usuário trocou de lista/sublista durante a requisição
+        if (disputaContextKeyRef.current !== reqKey) return;
+
+        if (mode === 'initial' && total !== null) {
+          setDisputaTotalCount(total);
+        }
+
+        if (
+          page.fromQuotaExhausted ||
+          (mode === 'initial' && page.rawDocCount === 0 && listProductsRef.current.length > 0)
+        ) {
+          disputaUsingFallbackRef.current = true;
+          disputaLoadedContextRef.current = reqKey;
+          setDisputaHasMore(false);
+          return;
+        }
+
+        const mapped = page.items.map((it) => mapSublistRecordToProduct(it, parentListId));
+        disputaCursorRef.current = page.lastDoc;
+        disputaLoadedContextRef.current = reqKey;
+
+        setDisputaPagedItems((prev) => {
+          const base = mode === 'initial' ? [] : prev;
+          const { merged } = mergeSublistItems(base, mapped);
+          return merged;
+        });
+        setDisputaHasMore(page.hasMore);
+      } catch (err) {
+        if (disputaContextKeyRef.current !== reqKey) return;
+        console.warn('[Disputa] Falha ao paginar itens no Firestore, usando lista carregada:', err);
+        disputaUsingFallbackRef.current = true;
+        disputaLoadedContextRef.current = reqKey;
+        setDisputaHasMore(false);
+      } finally {
+        if (disputaContextKeyRef.current === reqKey) {
+          disputaInFlightRef.current = false;
+          setDisputaIsLoadingInitial(false);
+          setDisputaIsLoadingMore(false);
+        }
+      }
+    },
+    [activeList?.id, activeSublistId, disputaContextKey, disputaHasMore, mapSublistRecordToProduct]
+  );
+
+  // Carrega o primeiro lote de 50 itens ao abrir as abas Cotar ou Disputa em uma sublista
+  useEffect(() => {
+    if (subTab !== 'cotar' && subTab !== 'disputa') return;
+    if (!activeList?.id || !activeSublistId) return;
+    if (disputaLoadedContextRef.current === disputaContextKey) return;
+    void loadDisputaPage('initial');
+  }, [subTab, activeList?.id, activeSublistId, disputaContextKey, loadDisputaPage]);
+
+  // Mescla estado ao vivo (fotos e escolhas manuais) nos itens paginados e garante ausência de duplicados
+  const { disputaDisplayedProducts, disputaHasMoreToShow, disputaTotalForDisplay } = useMemo(() => {
+    const liveById = new Map<string, ProductItem>();
+    for (const item of listProducts) {
+      if (item?.id && !liveById.has(item.id)) {
+        liveById.set(item.id, item);
+      }
+    }
+
+    const useFirestorePages =
+      Boolean(activeSublistId) &&
+      !disputaUsingFallbackRef.current &&
+      disputaPagedItems.length > 0;
+
+    if (useFirestorePages) {
+      const seen = new Set<string>();
+      const merged: ProductItem[] = [];
+      for (const item of disputaPagedItems) {
+        if (!item?.id || seen.has(item.id)) continue;
+        seen.add(item.id);
+        const live = liveById.get(item.id);
+        if (live) {
+          merged.push({
+            ...item,
+            quantidade: live.quantidade,
+            status: live.status,
+            fotoUrl: live.fotoUrl || item.fotoUrl,
+            fornecedorEscolhidoId: live.fornecedorEscolhidoId,
+            fornecedorEscolhidoNome: live.fornecedorEscolhidoNome,
+            isManualSelection: live.isManualSelection,
+            manualSelectionTimestamp: live.manualSelectionTimestamp,
+            manualSelectionPrice: live.manualSelectionPrice,
+            manualSelectionUser: live.manualSelectionUser,
+            quantidadePedido: live.quantidadePedido,
+            fornecedoresSelecionados: live.fornecedoresSelecionados,
+          });
+        } else {
+          merged.push(item);
+        }
+      }
+      const totalKnown = disputaHasMore
+        ? Math.max(disputaTotalCount ?? 0, listProducts.length, merged.length)
+        : merged.length;
+      return {
+        disputaDisplayedProducts: merged,
+        disputaHasMoreToShow: disputaHasMore,
+        disputaTotalForDisplay: totalKnown,
+      };
+    }
+
+    const uniqueList = Array.from(liveById.values());
+    const sliced = uniqueList.slice(0, disputaVisibleCount);
+    return {
+      disputaDisplayedProducts: sliced,
+      disputaHasMoreToShow: uniqueList.length > disputaVisibleCount,
+      disputaTotalForDisplay: uniqueList.length,
+    };
+  }, [
+    listProducts,
+    activeSublistId,
+    disputaPagedItems,
+    disputaHasMore,
+    disputaTotalCount,
+    disputaVisibleCount,
+  ]);
+
   // Suppliers enabled for this factory/list (configured when creating/editing the list)
   const enabledSuppliers = useMemo(() => {
     if (!activeList || !activeList.id) return [];
@@ -379,6 +626,40 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   >({});
 
   const contentScrollRef = useRef<HTMLDivElement>(null);
+
+  // Rolagem infinita automática nas abas Cotar e Disputa (próximo lote de 50 itens ao se aproximar do fim)
+  useEffect(() => {
+    if ((subTab !== 'cotar' && subTab !== 'disputa') || !disputaHasMoreToShow) return;
+    if (disputaIsLoadingInitial || disputaIsLoadingMore) return;
+    const sentinel = disputaLoadMoreSentinelRef.current;
+    const root = contentScrollRef.current;
+    if (!sentinel || !root) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          void loadDisputaPage('more');
+        }
+      },
+      {
+        root,
+        rootMargin: '250px 0px',
+        threshold: 0.01,
+      }
+    );
+
+    observer.observe(sentinel);
+    return () => {
+      observer.disconnect();
+    };
+  }, [
+    subTab,
+    disputaHasMoreToShow,
+    disputaIsLoadingInitial,
+    disputaIsLoadingMore,
+    disputaDisplayedProducts.length,
+    loadDisputaPage,
+  ]);
 
   const anchorDisputaCardScroll = (productId: string) => {
     const container = contentScrollRef.current;
@@ -716,7 +997,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         targetField = 3;
       }
 
-      if (targetCard < 0 || targetCard >= listProducts.length) return;
+      if (targetCard < 0) return;
+      if (targetCard >= disputaDisplayedProducts.length) {
+        if (disputaHasMoreToShow) {
+          void loadDisputaPage('more');
+        }
+        return;
+      }
 
       const nextInput = document.querySelector<HTMLInputElement>(
         `[data-nav-input="${targetCard}-${targetField}"]`
@@ -1733,19 +2020,19 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 </span>
               </div>
 
-              {activeSublist && isLoadingSublist ? (
+              {(activeSublist && isLoadingSublist) || (disputaIsLoadingInitial && disputaDisplayedProducts.length === 0) ? (
                 <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-xs flex items-center justify-center gap-2">
                   <Loader2 className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400" />
-                  <span>Carregando produtos da sublista...</span>
+                  <span>Carregando produtos da lista...</span>
                 </div>
-              ) : listProducts.length === 0 ? (
+              ) : disputaDisplayedProducts.length === 0 ? (
                 <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 text-xs">
                   {activeSublist
                     ? `Nenhum produto cadastrado na sublista ${activeSublist.nome}. Volte para a aba LISTA para adicionar produtos.`
                     : `Nenhum produto cadastrado na lista ${activeList.nome}. Volte para a aba LISTA para cadastrar produtos.`}
                 </div>
               ) : (
-                listProducts.map((p, idx) => {
+                disputaDisplayedProducts.map((p, idx) => {
                   const pConfig = PRIORITY_CONFIG[p.prioridade];
                   const itemResp = quoteItems[p.id] || {
                     precoUnitario: 0,
@@ -1991,6 +2278,43 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                   );
                 })
               )}
+
+              {/* Sentinela de rolagem infinita e indicador discreto de carregamento / fim da coleção */}
+              {!disputaIsLoadingInitial && !(activeSublist && isLoadingSublist) && disputaDisplayedProducts.length > 0 && (
+                <div
+                  ref={disputaLoadMoreSentinelRef}
+                  className="py-4 flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400"
+                >
+                  {disputaIsLoadingMore ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+                      <span>
+                        Carregando mais produtos... ({disputaDisplayedProducts.length}
+                        {disputaTotalForDisplay > disputaDisplayedProducts.length
+                          ? ` de ${disputaTotalForDisplay}`
+                          : ''}
+                        )
+                      </span>
+                    </>
+                  ) : disputaHasMoreToShow ? (
+                    <button
+                      type="button"
+                      onClick={() => void loadDisputaPage('more')}
+                      className="px-3.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-blue-300 dark:hover:border-blue-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer shadow-2xs"
+                    >
+                      Carregar mais produtos
+                      {disputaTotalForDisplay > disputaDisplayedProducts.length
+                        ? ` (${disputaTotalForDisplay - disputaDisplayedProducts.length} restantes)`
+                        : ''}
+                    </button>
+                  ) : (
+                    <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                      Todos os {disputaDisplayedProducts.length}{' '}
+                      {disputaDisplayedProducts.length === 1 ? 'produto carregado' : 'produtos carregados'}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </>
         )}
@@ -2026,7 +2350,17 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
             {/* Price Battle Matrix */}
             <div className="space-y-3">
-              {listProducts.map((p, prodIdx) => {
+              {disputaIsLoadingInitial && disputaDisplayedProducts.length === 0 ? (
+                <div className="py-10 flex flex-col items-center justify-center gap-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <Loader2 className="w-5 h-5 animate-spin text-amber-600 dark:text-amber-400" />
+                  <span>Carregando produtos da disputa...</span>
+                </div>
+              ) : disputaDisplayedProducts.length === 0 ? (
+                <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Nenhum produto disponível para disputa nesta lista.
+                </div>
+              ) : (
+                disputaDisplayedProducts.map((p, prodIdx) => {
                 // Collect only suppliers that actually quoted this product (precoUnitario > 0)
                 // Deduplicate by supplierId to avoid multiple rows for same supplier
                 const supplierQuotesMap = new Map<
@@ -2423,7 +2757,45 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                     </div>
                   </div>
                 );
-              })}
+              })
+              )}
+
+              {/* Sentinela de rolagem infinita e indicador discreto de carregamento / fim da coleção */}
+              {!disputaIsLoadingInitial && disputaDisplayedProducts.length > 0 && (
+                <div
+                  ref={disputaLoadMoreSentinelRef}
+                  className="py-4 flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400"
+                >
+                  {disputaIsLoadingMore ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 dark:text-amber-400" />
+                      <span>
+                        Carregando mais produtos... ({disputaDisplayedProducts.length}
+                        {disputaTotalForDisplay > disputaDisplayedProducts.length
+                          ? ` de ${disputaTotalForDisplay}`
+                          : ''}
+                        )
+                      </span>
+                    </>
+                  ) : disputaHasMoreToShow ? (
+                    <button
+                      type="button"
+                      onClick={() => void loadDisputaPage('more')}
+                      className="px-3.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-amber-300 dark:hover:border-amber-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer shadow-2xs"
+                    >
+                      Carregar mais produtos
+                      {disputaTotalForDisplay > disputaDisplayedProducts.length
+                        ? ` (${disputaTotalForDisplay - disputaDisplayedProducts.length} restantes)`
+                        : ''}
+                    </button>
+                  ) : (
+                    <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                      Todos os {disputaDisplayedProducts.length}{' '}
+                      {disputaDisplayedProducts.length === 1 ? 'produto carregado' : 'produtos carregados'}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}

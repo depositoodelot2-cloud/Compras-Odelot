@@ -2,12 +2,19 @@ import {
   collection,
   deleteDoc,
   doc,
+  getCountFromServer,
   getDocs,
+  limit,
   onSnapshot,
+  orderBy,
+  query,
   setDoc,
+  startAfter,
   updateDoc,
   writeBatch,
   Timestamp,
+  type QueryDocumentSnapshot,
+  type DocumentData,
 } from 'firebase/firestore';
 import {
   db,
@@ -29,6 +36,7 @@ import {
 } from '../types';
 
 export const SUBLIST_TTL_DAYS = 45;
+export const DISPUTA_PAGE_SIZE = 50;
 const SUBLIST_TTL_MS = SUBLIST_TTL_DAYS * 24 * 60 * 60 * 1000;
 const MAX_FIRESTORE_DATA_URL_LENGTH = 250 * 1024;
 const LOCAL_SUBLISTS_CACHE_KEY = 'app_compras_sublists_meta_v1';
@@ -610,6 +618,159 @@ export async function fetchSublistItems(
   const sortedFinal = sortSublistItems(finalItems);
   writeSublistItemsCache(parentListId, sublistId, sortedFinal);
   return sortedFinal;
+}
+
+export interface SublistItemsPageResult {
+  items: SublistItemRecord[];
+  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+  rawDocCount: number;
+  fromQuotaExhausted?: boolean;
+}
+
+/**
+ * Merges incoming sublist item pages strictly deduplicating by document ID.
+ * Preserves existing fotoUrl if the incoming Firestore snapshot omits large base64 data.
+ */
+export function mergeSublistItems<T extends { id: string; fotoUrl?: string }>(
+  existing: T[],
+  incoming: T[]
+): { merged: T[]; addedCount: number } {
+  const map = new Map<string, T>();
+  for (const item of existing) {
+    if (item?.id) map.set(item.id, item);
+  }
+  let addedCount = 0;
+  for (const item of incoming) {
+    if (!item?.id) continue;
+    const prev = map.get(item.id);
+    if (!prev) {
+      map.set(item.id, item);
+      addedCount++;
+    } else {
+      map.set(item.id, {
+        ...prev,
+        ...item,
+        fotoUrl: item.fotoUrl || prev.fotoUrl,
+      });
+    }
+  }
+  return {
+    merged: Array.from(map.values()),
+    addedCount,
+  };
+}
+
+/**
+ * Fetches exact total count of documents inside `lists/{parentListId}/sublists/{sublistId}/sublist_items`
+ * using Firestore aggregation (~1 read unit per 1,000 index entries).
+ */
+export async function fetchSublistItemsTotalCount(
+  parentListId: string,
+  sublistId: string
+): Promise<number | null> {
+  if (!parentListId || !sublistId || isQuotaExhausted()) return null;
+  const itemsColPath = `lists/${parentListId}/sublists/${sublistId}/sublist_items`;
+  try {
+    const countSnap = await getCountFromServer(collection(db, itemsColPath));
+    return countSnap.data().count;
+  } catch (err: any) {
+    const code = String(err?.code || '').toLowerCase();
+    const msg = String(err?.message || '').toLowerCase();
+    if (code === 'resource-exhausted' || msg.includes('quota')) {
+      markFirestoreQuotaExhausted();
+    }
+    return null;
+  }
+}
+
+/**
+ * Fetches a single cursor-paginated batch of sublist items from Firestore using
+ * `orderBy('nome', 'asc')`, optional `startAfter(lastDoc)`, and `limit(pageSize)`.
+ *
+ * Passing the QueryDocumentSnapshot directly to `startAfter(lastDoc)` deterministically
+ * breaks ties by document ID without requiring composite indexes.
+ */
+export async function fetchSublistItemsPage(options: {
+  parentListId: string;
+  sublistId: string;
+  lastDoc?: QueryDocumentSnapshot<DocumentData> | null;
+  pageSize?: number;
+}): Promise<SublistItemsPageResult> {
+  const { parentListId, sublistId } = options;
+  const pageSize = options.pageSize ?? DISPUTA_PAGE_SIZE;
+
+  if (!parentListId || !sublistId) {
+    return {
+      items: [],
+      lastDoc: options.lastDoc ?? null,
+      hasMore: false,
+      rawDocCount: 0,
+    };
+  }
+
+  if (isQuotaExhausted()) {
+    return {
+      items: [],
+      lastDoc: options.lastDoc ?? null,
+      hasMore: false,
+      rawDocCount: 0,
+      fromQuotaExhausted: true,
+    };
+  }
+
+  const itemsColPath = `lists/${parentListId}/sublists/${sublistId}/sublist_items`;
+  try {
+    const colRef = collection(db, itemsColPath);
+    const constraints = options.lastDoc
+      ? [orderBy('nome', 'asc'), startAfter(options.lastDoc), limit(pageSize)]
+      : [orderBy('nome', 'asc'), limit(pageSize)];
+
+    const snap = await getDocs(query(colRef, ...constraints));
+    const docs = snap.docs;
+
+    const rawItems = docs
+      .map((docSnap) => {
+        const data = docSnap.data() as any;
+        return {
+          ...data,
+          id: docSnap.id,
+          sublistId,
+          parentListId,
+          expiresAtIso:
+            data?.expiresAtIso ||
+            (typeof data?.expiresAt?.toDate === 'function'
+              ? data.expiresAt.toDate().toISOString()
+              : ''),
+        } as SublistItemRecord;
+      })
+      .filter((it) => !isSublistExpired(it));
+
+    const newLastDoc = docs.length > 0 ? docs[docs.length - 1] : options.lastDoc ?? null;
+    const cursorAdvanced = Boolean(newLastDoc && newLastDoc.id !== options.lastDoc?.id);
+    const hasMore = docs.length === pageSize && (!options.lastDoc || cursorAdvanced);
+
+    return {
+      items: rawItems,
+      lastDoc: newLastDoc,
+      hasMore,
+      rawDocCount: docs.length,
+    };
+  } catch (err: any) {
+    const code = String(err?.code || '').toLowerCase();
+    const msg = String(err?.message || '').toLowerCase();
+    if (code === 'resource-exhausted' || msg.includes('quota')) {
+      markFirestoreQuotaExhausted();
+      return {
+        items: [],
+        lastDoc: options.lastDoc ?? null,
+        hasMore: false,
+        rawDocCount: 0,
+        fromQuotaExhausted: true,
+      };
+    }
+    throw err;
+  }
 }
 
 function updateCachedSublistCount(parentListId: string, sublistId: string, itemCount: number) {
