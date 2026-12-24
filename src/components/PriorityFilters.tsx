@@ -503,9 +503,9 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
             placeholder="Pesquisar..."
             className={`w-full h-9 pl-8 ${
               searchTerm && onScanBarcode
-                ? 'pr-14'
+                ? 'pr-16'
                 : searchTerm || onScanBarcode
-                ? 'pr-8'
+                ? 'pr-9'
                 : 'pr-3'
             } bg-slate-100 hover:bg-slate-100/90 focus:bg-white dark:bg-slate-800 dark:hover:bg-slate-800/90 dark:focus:bg-slate-900 text-xs sm:text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 rounded-xl border border-slate-200/80 dark:border-slate-700 focus:border-blue-400 dark:focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900/40 transition-all outline-hidden font-medium truncate`}
           />
@@ -532,7 +532,7 @@ export const PriorityFilters: React.FC<PriorityFiltersProps> = ({
                   title="Limpar pesquisa"
                   aria-label="Limpar pesquisa"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-[18px] h-[18px]" />
                 </button>
               )}
             </div>

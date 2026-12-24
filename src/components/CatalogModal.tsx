@@ -222,7 +222,7 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Buscar no catálogo..."
-                className={`w-full pl-9 ${searchTerm ? 'pr-9' : 'pr-3'} py-2.5 bg-slate-100 focus:bg-white dark:bg-slate-800 dark:focus:bg-slate-900 rounded-2xl text-xs font-semibold text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 border border-transparent dark:border-slate-700 focus:border-blue-400 outline-hidden transition-all`}
+                className={`w-full pl-9 ${searchTerm ? 'pr-10' : 'pr-3'} py-2.5 bg-slate-100 focus:bg-white dark:bg-slate-800 dark:focus:bg-slate-900 rounded-2xl text-xs font-semibold text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 border border-transparent dark:border-slate-700 focus:border-blue-400 outline-hidden transition-all`}
               />
               {searchTerm && (
                 <button
@@ -236,7 +236,7 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
                   title="Limpar busca"
                   aria-label="Limpar busca"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-[18px] h-[18px]" />
                 </button>
               )}
             </div>

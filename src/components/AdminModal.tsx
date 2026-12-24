@@ -2397,7 +2397,7 @@ service firebase.storage {
                       value={catalogSearch}
                       onChange={(e) => setCatalogSearch(e.target.value)}
                       placeholder="Buscar na base de produtos..."
-                      className={`w-full pl-9 ${catalogSearch ? 'pr-16' : 'pr-10'} py-2 bg-slate-100 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-2xl text-xs font-semibold text-slate-900 dark:text-slate-100 border border-transparent focus:border-blue-400 dark:focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500`}
+                      className={`w-full pl-9 ${catalogSearch ? 'pr-[68px]' : 'pr-10'} py-2 bg-slate-100 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800/90 rounded-2xl text-xs font-semibold text-slate-900 dark:text-slate-100 border border-transparent focus:border-blue-400 dark:focus:border-blue-500 outline-hidden transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500`}
                     />
                     <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
                       <button
@@ -2420,7 +2420,7 @@ service firebase.storage {
                           title="Limpar busca"
                           aria-label="Limpar busca"
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <X className="w-[18px] h-[18px]" />
                         </button>
                       )}
                     </div>
