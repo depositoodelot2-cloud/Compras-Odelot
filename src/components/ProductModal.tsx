@@ -534,39 +534,60 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             <label className="block text-xs font-bold text-slate-900 dark:text-slate-100 mb-1.5">
               Nome do Item / Produto <span className="text-rose-500">*</span>
             </label>
-            <input
-              ref={nameInputRef}
-              type="text"
-              required
-              value={nome}
-              onChange={(e) => {
-                const nextValue = capitalizeWords(e.target.value);
-                setNome(nextValue);
-                setSaveError(null);
-                setShowCatalogSuggestions(true);
-                if (!isEditingExisting && !hasManuallyToggledCatalogRef.current) {
-                  const q = normalizeSearchText(nextValue);
-                  if (!q) {
-                    setSaveToCatalogChecked(!targetSublistName);
-                  } else {
-                    const hasMatch = catalog.some((c) => matchesTokenizedSearch(nextValue, [c.nome]));
-                    setSaveToCatalogChecked(!hasMatch);
+            <div className="relative flex items-center">
+              <input
+                ref={nameInputRef}
+                type="text"
+                required
+                value={nome}
+                onChange={(e) => {
+                  const nextValue = capitalizeWords(e.target.value);
+                  setNome(nextValue);
+                  setSaveError(null);
+                  setShowCatalogSuggestions(true);
+                  if (!isEditingExisting && !hasManuallyToggledCatalogRef.current) {
+                    const q = normalizeSearchText(nextValue);
+                    if (!q) {
+                      setSaveToCatalogChecked(!targetSublistName);
+                    } else {
+                      const hasMatch = catalog.some((c) => matchesTokenizedSearch(nextValue, [c.nome]));
+                      setSaveToCatalogChecked(!hasMatch);
+                    }
                   }
-                }
-              }}
-              onFocus={() => setShowCatalogSuggestions(true)}
-              onBlur={() => {
-                setTimeout(() => setShowCatalogSuggestions(false), 160);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setShowCatalogSuggestions(false);
-                }
-              }}
-              placeholder="Ex: Joelho 90 Soldável 32mm Krona"
-              className="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white dark:bg-slate-800 dark:focus:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900/40 text-sm font-medium text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 outline-hidden transition-all"
-              autoFocus
-            />
+                }}
+                onFocus={() => setShowCatalogSuggestions(true)}
+                onBlur={() => {
+                  setTimeout(() => setShowCatalogSuggestions(false), 160);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setShowCatalogSuggestions(false);
+                  }
+                }}
+                placeholder="Ex: Joelho 90 Soldável 32mm Krona"
+                className={`w-full pl-3.5 ${nome ? 'pr-10' : 'pr-3.5'} py-2.5 bg-slate-50 focus:bg-white dark:bg-slate-800 dark:focus:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900/40 text-sm font-medium text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 outline-hidden transition-all`}
+                autoFocus
+              />
+              {nome && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setNome('');
+                    setSaveError(null);
+                    setShowCatalogSuggestions(false);
+                    if (!isEditingExisting && !hasManuallyToggledCatalogRef.current) {
+                      setSaveToCatalogChecked(!targetSublistName);
+                    }
+                  }}
+                  className="absolute right-2 p-1 rounded-lg text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors cursor-pointer flex items-center justify-center"
+                  title="Limpar nome"
+                  aria-label="Limpar nome"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
 
             {/* Autocomplete suggestions dropdown */}
             {showCatalogSuggestions && suggestions.length > 0 && (

@@ -1564,7 +1564,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
               <h1 className="text-xl sm:text-2xl font-black tracking-tight leading-tight text-slate-900 dark:text-white flex items-center gap-1.5">
                 <span>Cotações</span>
               </h1>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400">Lançamento e envio para fornecedores</p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">Lançamento e envio para fornecedores.</p>
             </div>
           </div>
 

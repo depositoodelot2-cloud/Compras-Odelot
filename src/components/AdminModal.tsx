@@ -3020,7 +3020,7 @@ service firebase.storage {
       {/* Tela Modal de Cadastro / Edição de Item da Base */}
       {showCatalogForm && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-0 sm:p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setShowCatalogForm(false);
@@ -3028,7 +3028,7 @@ service firebase.storage {
           }}
         >
           <div
-            className="bg-white dark:bg-slate-900 w-full max-w-[390px] rounded-2xl shadow-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150"
+            className="bg-white dark:bg-slate-900 w-full sm:max-w-[390px] rounded-none sm:rounded-2xl shadow-2xl border-y sm:border border-slate-200/80 dark:border-slate-800 overflow-hidden flex flex-col max-h-[95vh] animate-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
@@ -3059,31 +3059,48 @@ service firebase.storage {
                   <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1.5">
                     Nome do produto *
                   </label>
-                  <input
-                    type="text"
-                    required
-                    autoFocus
-                    placeholder="Ex: Cola PVC 75g Krona"
-                    value={catalogNome}
-                    onChange={(e) => {
-                      setCatalogNome(capitalizeWords(e.target.value));
-                      setShowCatalogNameSuggestions(true);
-                    }}
-                    onFocus={() => setShowCatalogNameSuggestions(true)}
-                    onBlur={() => {
-                      setTimeout(() => setShowCatalogNameSuggestions(false), 160);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        setShowCatalogNameSuggestions(false);
-                      }
-                    }}
-                    className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all"
-                  />
+                  <div className="relative flex items-center">
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      placeholder="Ex: Cola PVC 75g Krona"
+                      value={catalogNome}
+                      onChange={(e) => {
+                        setCatalogNome(capitalizeWords(e.target.value));
+                        setShowCatalogNameSuggestions(true);
+                      }}
+                      onFocus={() => setShowCatalogNameSuggestions(true)}
+                      onBlur={() => {
+                        setTimeout(() => setShowCatalogNameSuggestions(false), 160);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setShowCatalogNameSuggestions(false);
+                        }
+                      }}
+                      className={`w-full pl-3.5 ${catalogNome ? 'pr-10' : 'pr-3.5'} py-2.5 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-hidden transition-all`}
+                    />
+                    {catalogNome && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setCatalogNome('');
+                          setShowCatalogNameSuggestions(false);
+                        }}
+                        className="absolute right-2 p-1 rounded-lg text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 transition-colors cursor-pointer flex items-center justify-center"
+                        title="Limpar nome"
+                        aria-label="Limpar nome"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
 
                   {/* Autocomplete de produtos já cadastrados na base (evita duplicidade) */}
                   {showCatalogNameSuggestions && catalogNameSuggestions.length > 0 && (
-                    <div className="absolute left-0 right-0 top-full mt-1 bg-white dark:bg-slate-900 rounded-xl border border-blue-200 dark:border-slate-700 shadow-xl z-30 max-h-[250px] overflow-y-auto p-1.5 space-y-1">
+                    <div className="mt-2 bg-white dark:bg-slate-900 rounded-xl border border-blue-200 dark:border-slate-700 shadow-lg max-h-[380px] overflow-y-auto p-1.5 space-y-1">
                       <p className="text-[10px] font-bold text-amber-700 dark:text-amber-400 px-2 py-0.5">
                         Já cadastrados na Base ({catalogNameSuggestions.length}) — toque para abrir:
                       </p>
@@ -3093,26 +3110,26 @@ service firebase.storage {
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => handleOpenEditCatalog(sug)}
-                          className="w-full text-left p-2 hover:bg-blue-50/80 dark:hover:bg-blue-950/50 rounded-xl border border-slate-100 dark:border-slate-800 hover:border-blue-200 dark:hover:border-blue-700 text-xs flex items-center gap-2.5 transition-all cursor-pointer"
+                          className="w-full text-left px-2.5 py-2 hover:bg-blue-50/80 dark:hover:bg-blue-950/50 rounded-xl border border-slate-100 dark:border-slate-800 hover:border-blue-200 dark:hover:border-blue-700 text-xs flex flex-col gap-1 transition-all cursor-pointer"
                         >
-                          <div className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center bg-slate-50 dark:bg-slate-800 shrink-0 text-slate-400 dark:text-slate-500 overflow-hidden">
-                            {sug.fotoUrl ? (
-                              <img
-                                src={sug.fotoUrl}
-                                alt={sug.nome}
-                                loading="lazy"
-                                decoding="async"
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <Archive className="w-3.5 h-3.5" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <span className="font-bold text-slate-900 dark:text-slate-100 block truncate">
-                              {sug.nome}
-                            </span>
-                            <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          <span className="text-[11.5px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words block">
+                            {sug.nome}
+                          </span>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center bg-slate-50 dark:bg-slate-800 shrink-0 text-slate-400 dark:text-slate-500 overflow-hidden">
+                              {sug.fotoUrl ? (
+                                <img
+                                  src={sug.fotoUrl}
+                                  alt={sug.nome}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <Archive className="w-3.5 h-3.5" />
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 min-w-0 flex-1 truncate">
                               {sug.codigoBarras && (
                                 <span className="font-mono font-medium">{sug.codigoBarras}</span>
                               )}
@@ -3123,10 +3140,14 @@ service firebase.storage {
                                 </span>
                               )}
                             </div>
+                            <span
+                              className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 shrink-0 flex items-center justify-center"
+                              title="Editar"
+                              aria-label="Editar"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </span>
                           </div>
-                          <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 shrink-0">
-                            Editar
-                          </span>
                         </button>
                       ))}
                     </div>
