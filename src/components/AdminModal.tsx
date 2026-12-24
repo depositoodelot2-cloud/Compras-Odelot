@@ -33,6 +33,7 @@ import {
   EyeOff,
   ZoomIn,
   AlertCircle,
+  AlertTriangle,
   Loader2,
   Database,
   Layers,
@@ -218,6 +219,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [duplicateBarcodeValue, setDuplicateBarcodeValue] = useState('');
   const [duplicateDialogReason, setDuplicateDialogReason] = useState<'barcode' | 'name'>('barcode');
   const [showCatalogNameSuggestions, setShowCatalogNameSuggestions] = useState(false);
+  const [catalogItemToDelete, setCatalogItemToDelete] = useState<CatalogProduct | null>(null);
 
   const normalizedCatalogNameQuery = normalizeSearchText(catalogNome);
   const catalogNameSuggestions = useMemo(() => {
@@ -2939,7 +2941,7 @@ service firebase.storage {
                                       type="button"
                                       onClick={() => {
                                         setActiveCatalogMenuId(null);
-                                        onDeleteCatalogItem(item.id);
+                                        setCatalogItemToDelete(item);
                                       }}
                                       className="w-full px-3 py-1.5 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center gap-2 transition-colors cursor-pointer"
                                     >
@@ -3390,6 +3392,84 @@ service firebase.storage {
           void performSaveCatalog(true);
         }}
       />
+
+      {/* Modal de Confirmação de Exclusão da Base */}
+      {catalogItemToDelete && onDeleteCatalogItem && (
+        <div
+          className="fixed inset-0 z-[80] bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setCatalogItemToDelete(null)}
+        >
+          <div
+            className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-black text-slate-900 dark:text-slate-100 leading-snug">
+                  Excluir produto da base?
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed break-words">
+                  Tem certeza que deseja excluir{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">"{catalogItemToDelete.nome}"</strong>{' '}
+                  da Base de Produtos? Esta ação não pode ser desfeita.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80">
+              {catalogItemToDelete.fotoUrl ? (
+                <img
+                  src={catalogItemToDelete.fotoUrl}
+                  alt={catalogItemToDelete.nome}
+                  className="w-11 h-11 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0 bg-white dark:bg-slate-900"
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center text-slate-400 dark:text-slate-500 shrink-0 bg-white dark:bg-slate-900">
+                  <Package className="w-5 h-5" />
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-slate-900 dark:text-slate-100 break-words leading-snug">
+                  {catalogItemToDelete.nome}
+                </p>
+                {catalogItemToDelete.codigoBarras && (
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    {catalogItemToDelete.codigoBarras}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const itemToDelete = catalogItemToDelete;
+                  setCatalogItemToDelete(null);
+                  onDeleteCatalogItem(itemToDelete.id);
+                  setCatalogToastMessage(`"${itemToDelete.nome}" excluído da base.`);
+                  setTimeout(() => setCatalogToastMessage(null), 3000);
+                }}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-98 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Sim, Excluir da Base</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCatalogItemToDelete(null)}
+                className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
